@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { toon } from '../render/toon';
 import { face, fall, knockOut, moveAnim, separate } from './common';
+import { Burst, daylight } from './landscape';
+import { makeCart, makeGeode, makeQuarry, makeQuarryWoods, makeWorks, type Quarry } from './rollingrockProps';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const LANES = [-4, -2, 0, 2, 4];
@@ -34,7 +34,11 @@ class RollingRock extends Minigame {
   private rocks: Rock[] = [];
   private lane = 2;
   private cooldown = 1;
-  private cart!: THREE.Group;
+  private cart!: THREE.Mesh;
+  private dust!: Burst;
+  private chips!: Burst;
+  private made = 0;
+  private puff = 0;
   private latch = 0;
 
   private get solo(): MinigamePlayer {
@@ -46,44 +50,21 @@ class RollingRock extends Minigame {
   }
 
   protected setup(): void {
-    arenaBasics(this.scene, [0xa8d8ff, 0xfff0d8], Palette.sand, -2);
-    // Ramp + run-out as one extruded side profile.
-    const profile = new THREE.Shape();
-    profile.moveTo(TOP_Z - 2, groundY(TOP_Z));
-    profile.lineTo(TOP_Z, groundY(TOP_Z));
-    profile.lineTo(SLOPE_END_Z, 0);
-    profile.lineTo(BOTTOM_Z, 0);
-    profile.lineTo(BOTTOM_Z, -1.5);
-    profile.lineTo(TOP_Z - 2, -1.5);
-    const geo = new THREE.ExtrudeGeometry(profile, { depth: 12, bevelEnabled: false });
-    // Shape x -> world z, shape y -> world y, extrude depth -> world x.
-    geo.rotateY(-Math.PI / 2);
-    geo.translate(6, 0, 0);
-    geo.computeVertexNormals();
-    const hill = toonMesh(geo, Palette.grass, { outline: 0.06 });
-    this.scene.add(hill);
-
-    // Lane stripes down the slope.
-    for (const x of LANES) {
-      const len = Math.hypot(SLOPE_END_Z - TOP_Z, 7);
-      const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.12, len), new THREE.MeshBasicMaterial({ color: Palette.grassDark }));
-      stripe.position.set(x, 3.5 + 0.02, (TOP_Z + SLOPE_END_Z) / 2);
-      stripe.rotation.x = -Math.PI / 2 + Math.atan2(7, SLOPE_END_Z - TOP_Z);
-      this.scene.add(stripe);
-    }
+    daylight(this.scene, { top: 0x4f9fe6, bottom: 0xdcecf6, clouds: 1, sun: [9, 12, 7], sunColor: 0xfff0cf, intensity: 3, reach: 19, center: [0, 3, -2], haze: [48, 110], fill: [0xcfe4ff, 0xb08a5c, 0.6] });
+    const quarry: Quarry = { half: 6, top: TOP_Z, bottom: BOTTOM_Z, lanes: LANES, road: groundY };
+    this.scene.add(makeQuarry(quarry), makeWorks(quarry), makeQuarryWoods(quarry));
+    this.dust = new Burst(new THREE.IcosahedronGeometry(1, 1), toon(0xffffff, { roughness: 1 }), 150, 1.2, -Infinity, 2.4);
+    this.dust.mesh.castShadow = false;
+    this.chips = new Burst(new THREE.TetrahedronGeometry(1), toon(0xffffff, { roughness: 0.3 }), 90, 16, 0.05);
+    this.scene.add(this.dust.mesh, this.chips.mesh);
 
     // The solo player's rock cart at the top.
-    this.cart = new THREE.Group();
-    const bin = toonMesh(new THREE.BoxGeometry(1.8, 0.8, 1.4), 0xb5784a, { outline: 0.04 });
-    bin.position.y = 0.4;
-    const pile = toonMesh(new THREE.DodecahedronGeometry(0.6), 0xa69cb8, { outline: 0.03 });
-    pile.position.set(0, 1, 0);
-    this.cart.add(bin, pile);
-    this.cart.position.set(LANES[this.lane], groundY(TOP_Z), TOP_Z - 0.5);
+    this.cart = makeCart();
+    this.cart.position.set(LANES[this.lane], groundY(TOP_Z) + 0.15, TOP_Z - 0.5);
     this.scene.add(this.cart);
 
     const solo = this.solo;
-    solo.character.position.set(LANES[this.lane], groundY(TOP_Z), TOP_Z - 1.6);
+    solo.character.position.set(LANES[this.lane], groundY(TOP_Z) + 1.08, TOP_Z - 1.6);
     solo.character.rotation.y = 0;
     this.runners.forEach((p, i) => {
       p.character.position.set((i - 1) * 3, 0, RUNNER_Z);
@@ -91,11 +72,12 @@ class RollingRock extends Minigame {
     });
 
     this.camera.position.set(0, 15, 25);
-    this.camera.lookAt(0, 1.5, -2.5);
+    this.camera.lookAt(0, 2.2, -2.5);
   }
 
   private dropRock(): void {
-    const mesh = toonMesh(new THREE.DodecahedronGeometry(ROCK_R, 1), 0xa69cb8, { outline: 0.04 });
+    const mesh = makeGeode(this.made++ % 3);
+    mesh.scale.setScalar(ROCK_R);
     mesh.position.set(LANES[this.lane], groundY(TOP_Z + 0.5) + ROCK_R, TOP_Z + 0.5);
     this.scene.add(mesh);
     this.rocks.push({ mesh, lane: this.lane });
@@ -187,6 +169,7 @@ class RollingRock extends Minigame {
         if (p.alive && m.position.distanceTo(p.character.position.clone().setY(ROCK_R)) < ROCK_R + 0.45) {
           knockOut(p, new THREE.Vector3(0, 2, 9));
           this.game.audio.play('back');
+          this.chips.emit(m.position, 34, { color: [0x9b8590, 0x9b4dff, 0xc98aff], speed: 5, up: 4, size: 0.12, life: 1, spread: 0.4 });
         }
       }
       if (m.position.z > BOTTOM_Z + 3) {
@@ -196,6 +179,22 @@ class RollingRock extends Minigame {
     }
 
     if (this.runners.every((p) => !p.alive)) this.finish([this.solo]);
+  }
+
+  animate(dt: number): void {
+    super.animate(dt);
+    this.puff += dt;
+    if (this.puff > 0.04) {
+      this.puff = 0;
+      for (const { mesh } of this.rocks) {
+        const at = mesh.position.clone();
+        at.y -= ROCK_R * 0.85;
+        at.z -= 0.4;
+        this.dust.emit(at, 2, { color: [0xd9b384, 0xb88a5c, 0xecd2a8], speed: 0.8, up: 0.9, size: 0.15, life: 0.75, spread: 0.35 });
+      }
+    }
+    this.dust.update(dt);
+    this.chips.update(dt);
   }
 
   timeout(): number[] {
