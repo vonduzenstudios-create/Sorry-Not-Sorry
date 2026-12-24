@@ -62,6 +62,7 @@ export function pathAhead(spaces: Space[], from: number, n: number): number[] {
   const out: number[] = [];
   let id = from;
   for (let i = 0; i < n; i++) {
+    if (!spaces[id].next.length) break;
     id = spaces[id].next[0];
     out.push(id);
   }
