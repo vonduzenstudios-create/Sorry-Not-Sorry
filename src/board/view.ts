@@ -146,7 +146,7 @@ export function buildSpaces(spaces: Space[]): THREE.Group {
     group.add(mesh);
   };
   for (const type of Object.keys(SPACE_COLORS) as SpaceType[]) {
-    const at = spaces.filter((s) => s.type === type).map((s) => s.pos.clone().setY(0));
+    const at = spaces.filter((s) => s.type === type).map((s) => s.pos.clone());
     if (at.length) instances(cachedModel(`tile:${type}`, () => wrap(tile(type))).geometry, at, true);
   }
   const dots: THREE.Vector3[] = [];
@@ -154,7 +154,7 @@ export function buildSpaces(spaces: Space[]): THREE.Group {
     for (const n of s.next) {
       const b = spaces[n].pos;
       const count = Math.max(1, Math.floor(s.pos.distanceTo(b) / 0.8) - 2);
-      for (let i = 1; i <= count; i++) dots.push(s.pos.clone().lerp(b, i / (count + 1)).setY(0.03));
+      for (let i = 1; i <= count; i++) dots.push(s.pos.clone().lerp(b, i / (count + 1)).add(new THREE.Vector3(0, 0.03, 0)));
     }
   }
   const stone = cachedModel('tile:dot', () =>
