@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { raftTheme } from '../audio/songs/volleyRaftThemes';
 import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { toon } from '../render/toon';
 import { scorePanel } from './common';
+import { aimSun, boulder, Burst, daylight, Drift, scatterStrips, smooth, water, type Spot } from './landscape';
+import { makeCamp, makeDrum, makeFinish, makeMill, makePaddle, makePennants, makeRaft, makeValley, makeWoods, type River } from './raftrallyProps';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 /** River length; rafts start at z = 0 and race toward -Z. */
@@ -53,102 +54,70 @@ class RaftRally extends Minigame {
   private board!: HTMLDivElement;
   private teamColors: number[] = [];
   private done = false;
+  private sun!: THREE.DirectionalLight;
+  private water!: THREE.Mesh;
+  private wheel!: THREE.Mesh;
+  private spray!: Burst;
+  /** Autumn leaves blowing across the river, carried along with the camera. */
+  private leaves = new Drift(90, [-13, 0, -22], [13, 8, 6], [1.1, -0.7, 0.4], { color: 0xffa23a, size: 0.13, opacity: 0.95 });
 
   protected setup(): void {
-    arenaBasics(this.scene, [0x9fd8ff, 0xf6fff0], 0x6fbfe0, -2);
-    const len = COURSE + 60;
-    const midZ = -COURSE / 2;
-    for (const lane of [-1, 1]) {
-      const water = new THREE.Mesh(new THREE.PlaneGeometry((DRIFT + RAFT_W) * 2 + 0.6, len), new THREE.MeshBasicMaterial({ color: Palette.water }));
-      water.rotation.x = -Math.PI / 2;
-      water.position.set(lane * LANE_X, -0.05, midZ);
-      this.scene.add(water);
-      // Outer bank.
-      const bank = toonMesh(new THREE.BoxGeometry(10, 1, len), Palette.grass, { outline: false });
-      bank.position.set(lane * (LANE_X + DRIFT + RAFT_W + 0.3 + 5), -0.3, midZ);
-      this.scene.add(bank);
-    }
-    const island = toonMesh(new THREE.BoxGeometry((LANE_X - DRIFT - RAFT_W - 0.3) * 2, 0.8, len), Palette.sand, { outline: false });
-    island.position.set(0, -0.3, midZ);
-    this.scene.add(island);
-
-    const r = this.game.rng;
-    // Foam streaks, trees and reeds along the course.
-    const foamMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 });
-    for (let z = 10; z > -COURSE - 30; z -= 2.6) {
-      for (const lane of [-1, 1]) {
-        const f = new THREE.Mesh(new THREE.PlaneGeometry(0.08, r.range(0.6, 1.6)), foamMat);
-        f.rotation.x = -Math.PI / 2;
-        f.position.set(lane * LANE_X + r.range(-2.2, 2.2), -0.02, z + r.range(-1, 1));
-        this.scene.add(f);
-      }
-    }
-    for (let z = 8; z > -COURSE - 30; z -= 7) {
-      for (const lane of [-1, 1]) {
-        const tree = new THREE.Group();
-        const trunk = toonMesh(new THREE.CylinderGeometry(0.15, 0.2, 1, 6), 0xb08058, { outline: 0.02 });
-        trunk.position.y = 0.5;
-        const top = toonMesh(new THREE.ConeGeometry(0.9, 2.2, 7), r.next() < 0.5 ? Palette.grassDark : 0x6cbf7a, { outline: 0.02 });
-        top.position.y = 2;
-        tree.add(trunk, top);
-        tree.position.set(lane * (LANE_X + 4.3 + r.range(0, 3)), 0.2, z + r.range(-2, 2));
-        this.scene.add(tree);
-      }
-    }
+    this.sun = daylight(this.scene, { top: 0x4f9be8, bottom: 0xffe3c0, clouds: 1, sun: [9, 13, 5], sunColor: 0xffe9c4, intensity: 3, reach: 22, haze: [38, 120], fill: [0xd4e6ff, 0xc99a5e, 0.6] });
+    const river: River = { spit: LANE_X - DRIFT - RAFT_W - 0.3, bank: LANE_X + DRIFT + RAFT_W + 0.3, end: -COURSE };
+    this.scene.add(makeValley(river), makeWoods(river), makeCamp(river, 0), makeCamp(river, 2));
+    const mill = makeMill();
+    this.wheel = mill.wheel;
+    this.scene.add(mill.group, mill.wheel, this.leaves.points);
 
     // Rocks: one layout, copied into both lanes so it's fair.
+    const r = this.game.rng;
     for (let z = -16; z > -COURSE + 8; z -= r.range(9, 13)) {
       this.rocks.push({ x: r.range(-DRIFT + 0.6, DRIFT - 0.6), z });
     }
-    for (const lane of [-1, 1]) {
-      for (const rock of this.rocks) {
-        const m = toonMesh(new THREE.DodecahedronGeometry(ROCK_R, 0), 0x9a94a8, { outline: 0.03 });
-        m.position.set(lane * LANE_X + rock.x, 0.1, rock.z);
-        m.rotation.set(rock.z, rock.x, 0);
-        this.scene.add(m);
-      }
-    }
+    const stones: Spot[] = [];
+    for (const lane of [-1, 1]) for (const rock of this.rocks) stones.push({ at: [lane * LANE_X + rock.x, 0.08, rock.z], ry: rock.z * 7, s: [ROCK_R * 1.08, ROCK_R * 1.15, ROCK_R * 1.08] });
+    this.scene.add(scatterStrips(boulder(2, 0x77717f, 0x6f8a3c), stones));
 
-    // Finish arch with a checkered banner.
-    for (const x of [-LANE_X - 2.8, 0, LANE_X + 2.8]) {
-      const post = toonMesh(new THREE.CylinderGeometry(0.15, 0.15, 4, 8), Palette.cream, { outline: 0.02 });
-      post.position.set(x, 2, -COURSE);
-      this.scene.add(post);
-    }
-    const span = (LANE_X + 2.8) * 2;
-    const squares = 16;
-    for (let i = 0; i < squares; i++) {
-      for (let row = 0; row < 2; row++) {
-        const sq = toonMesh(new THREE.BoxGeometry(span / squares, 0.4, 0.1), (i + row) % 2 ? Palette.ink : Palette.cream, { outline: false });
-        sq.position.set(-span / 2 + (i + 0.5) * (span / squares), 3.6 + row * 0.4, -COURSE);
-        this.scene.add(sq);
-      }
-    }
+    // Water breaks white around every rock, trails downstream and laces the banks.
+    this.water = water(null, {
+      x: [-8.4, 8.4],
+      z: [-COURSE - 58, 24],
+      cells: [70, 900],
+      y: -0.1,
+      shallow: 0x2fb5b0,
+      deep: 0x0d5f78,
+      flow: [0, -2.6],
+      chop: 0.3,
+      foam: (x, z) => {
+        const a = Math.abs(x);
+        let f = Math.max(smooth(a, river.bank - 0.75, river.bank + 0.1) * 0.55, (1 - smooth(a, river.spit + 0.05, river.spit + 0.6)) * 0.5);
+        for (const rock of this.rocks) {
+          const dz = rock.z - z;
+          if (dz < -1.6 || dz > 4.5) continue;
+          const dx = a === x ? x - LANE_X - rock.x : x + LANE_X - rock.x;
+          const ring = 1 - smooth(Math.hypot(dx, dz), ROCK_R * 0.9, ROCK_R + 0.55);
+          const wake = dz > 0 ? (1 - smooth(Math.abs(Math.abs(dx) - 0.35 - dz * 0.12), 0.05, 0.5)) * (1 - smooth(dz, 0.8, 4.5)) * 0.85 : 0;
+          f = Math.max(f, ring, wake);
+        }
+        return f;
+      },
+    });
+    this.scene.add(this.water);
+
+    const gate = makeFinish(LANE_X + 2.8);
+    gate.position.z = -COURSE;
+    this.scene.add(gate, makePennants(LANE_X + 2.8, -COURSE + 0.3));
+    this.spray = new Burst(new THREE.IcosahedronGeometry(1, 1), toon(0xffffff, { roughness: 0.1 }), 160, 13, -0.15);
+    this.scene.add(this.spray.mesh);
 
     this.teamColors = [0, 1].map((t) => this.players.find((p) => p.team === t)!.character.def.colors.accent);
     for (const team of [0, 1]) {
       const crew = this.players.filter((p) => p.team === team);
       const group = new THREE.Group();
-      for (let i = 0; i < 4; i++) {
-        const log = toonMesh(new THREE.CylinderGeometry(0.24, 0.24, RAFT_L * 2, 10), 0xc89a68, { outline: 0.02 });
-        log.rotation.x = Math.PI / 2;
-        log.position.set(-0.75 + i * 0.5, 0, 0);
-        group.add(log);
-      }
-      for (const z of [-RAFT_L + 0.3, RAFT_L - 0.3]) {
-        const strap = toonMesh(new THREE.BoxGeometry(2.1, 0.08, 0.2), this.teamColors[team], { outline: 0.01 });
-        strap.position.set(0, 0.24, z);
-        group.add(strap);
-      }
-      const mast = toonMesh(new THREE.CylinderGeometry(0.04, 0.04, 1.4, 6), Palette.ink, { outline: false });
-      mast.position.set(0, 0.9, RAFT_L - 0.2);
-      const flag = toonMesh(new THREE.ConeGeometry(0.22, 0.6, 3), this.teamColors[team], { outline: 0.015 });
-      flag.rotation.z = -Math.PI / 2;
-      flag.position.set(0.3, 1.4, RAFT_L - 0.2);
-      const drum = toonMesh(new THREE.CylinderGeometry(0.28, 0.28, 0.3, 14), Palette.coral, { outline: 0.02 });
-      drum.position.set(0, 0.4, -RAFT_L + 0.35);
-      group.add(mast, flag, drum);
-      const flash = new THREE.Mesh(new THREE.RingGeometry(1.6, 1.9, 32), new THREE.MeshBasicMaterial({ color: Palette.yellow, transparent: true, opacity: 0 }));
+      const drum = makeDrum(0xc23b36);
+      drum.position.set(0, 0.42, -RAFT_L + 0.35);
+      group.add(makeRaft(this.teamColors[team], RAFT_L), drum);
+      const flash = new THREE.Mesh(new THREE.RingGeometry(1.6, 1.95, 64), new THREE.MeshBasicMaterial({ color: Palette.yellow, transparent: true, opacity: 0 }));
       flash.rotation.x = -Math.PI / 2;
       flash.position.y = 0.05;
       group.add(flash);
@@ -160,11 +129,7 @@ class RaftRally extends Minigame {
         p.character.rotation.y = Math.PI;
         group.add(p.character);
         const paddle = new THREE.Group();
-        const shaft = toonMesh(new THREE.CylinderGeometry(0.04, 0.04, 1.8, 6), 0x8a6040, { outline: 0.01 });
-        shaft.position.y = -0.4;
-        const blade = toonMesh(new THREE.BoxGeometry(0.06, 0.6, 0.3), this.teamColors[team], { outline: 0.01 });
-        blade.position.y = -1.2;
-        paddle.add(shaft, blade);
+        paddle.add(makePaddle(this.teamColors[team]));
         paddle.position.set((sx || 1) * 1.15, 1.1, 0.1);
         paddle.rotation.z = (sx || 1) * 0.35;
         group.add(paddle);
@@ -207,6 +172,8 @@ class RaftRally extends Minigame {
     const power = THREE.MathUtils.clamp((p.data.since as number) / BEAT, 0.25, 1);
     p.data.since = 0;
     p.data.swing = 1;
+    const side = p.character.position.x < 0 ? -1 : 1;
+    this.splash(raft, side * 1.35, 0.3, 7);
     raft.v += STROKE * power;
     const mate = raft.crew.find((o) => o !== p);
     if (mate && (mate.data.since as number) < SYNC_WINDOW) {
@@ -218,6 +185,12 @@ class RaftRally extends Minigame {
     } else {
       this.game.audio.play('select');
     }
+  }
+
+  /** Spray at a spot on the raft (raft-relative). */
+  private splash(raft: Raft, x: number, z: number, n: number): void {
+    const at = raft.group.position;
+    this.spray.emit(new THREE.Vector3(at.x + x, 0, at.z + z), n, { color: [0xffffff, 0xbdf0f0], speed: 1.8, up: 3.2, size: 0.07, life: 0.7, spread: 0.18, push: [0, 0, -raft.v * 0.5] });
   }
 
   /** CPU crews steer away from the next rock in their path. */
@@ -281,6 +254,7 @@ class RaftRally extends Minigame {
           raft.v = -1.5;
           raft.bump = 0.6;
           this.game.audio.play('boom');
+          this.splash(raft, rock.x - raft.x, rock.z - raft.z, 40);
           for (const c of raft.crew) c.character.setExpression('surprised');
         }
       });
@@ -322,6 +296,13 @@ class RaftRally extends Minigame {
       });
     }
     this.updateCamera(Math.min(1, dt * 3));
+    const z = this.camera.position.z;
+    aimSun(this.sun, new THREE.Vector3(0, 0, z - 15));
+    this.leaves.points.position.z = z - 8;
+    this.leaves.update(dt);
+    this.spray.update(dt);
+    this.wheel.rotation.x -= dt * 0.8;
+    (this.water.userData.time as { value: number }).value += dt;
   }
 
   protected standing(p: MinigamePlayer): number | number[] {

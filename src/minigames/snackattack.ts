@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { snackTheme } from '../audio/songs/kartSnackThemes';
 import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { toon } from '../render/toon';
 import { face, moveAnim, ring, scorePanel, separate, stick, topScorers } from './common';
+import { blobGeometry, Burst, daylight, dotTexture, Drift, glow } from './landscape';
+import { JUICE, makeBasket, makeBlanket, makeFlies, makeFruit, makeOrchard, makePicnic, type FruitKind } from './snackattackProps';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const HALF = 7;
@@ -13,7 +14,6 @@ const CATCH = 0.85;
 const BASKET_Y = 2.15;
 const FRENZY = 10;
 
-type FruitKind = 'apple' | 'orange' | 'banana' | 'grapes' | 'golden' | 'rotten';
 const VALUES: Record<FruitKind, number> = { apple: 1, orange: 1, banana: 1, grapes: 1, golden: 3, rotten: -2 };
 
 interface Fruit {
@@ -43,53 +43,22 @@ class SnackAttack extends Minigame {
   private spawn = 0.4;
   private dropped = 0;
   private board!: HTMLDivElement;
-  private shadowGeo = new THREE.CircleGeometry(0.4, 16);
-  private shadowMat = new THREE.MeshBasicMaterial({ color: Palette.ink, transparent: true, opacity: 0.25 });
-  private canopy = new THREE.Group();
+  private shadowGeo = new THREE.CircleGeometry(0.62, 24);
+  private shadowMat = new THREE.MeshBasicMaterial({ map: dotTexture(), color: Palette.ink, transparent: true, opacity: 0.6, depthWrite: false });
+  private juice!: Burst;
+  private petals = new Drift(50, [-14, 0, -13], [14, 9, 9], [0.7, -0.6, 0.3], { color: 0xffc0d4, size: 0.13, opacity: 0.95 });
 
   protected setup(): void {
-    arenaBasics(this.scene, [0xa8e0ff, 0xf4ffe0], Palette.grassDark, -2);
-    // Picnic blanket: a checkered square on the lawn.
-    const lawn = toonMesh(new THREE.BoxGeometry(HALF * 2 + 6, 0.6, HALF * 2 + 6), Palette.grass, { outline: 0.05 });
-    lawn.position.y = -0.3;
-    this.scene.add(lawn);
-    const tiles = 8;
-    const size = (HALF * 2) / tiles;
-    for (let x = 0; x < tiles; x++) {
-      for (let z = 0; z < tiles; z++) {
-        const tile = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ color: (x + z) % 2 ? Palette.cream : Palette.coral }));
-        tile.rotation.x = -Math.PI / 2;
-        tile.position.set(-HALF + size * (x + 0.5), 0.01, -HALF + size * (z + 0.5));
-        this.scene.add(tile);
-      }
-    }
-    // The tree: trunk behind the blanket, a leafy canopy overhead (kept high so it doesn't block the view).
-    const trunk = toonMesh(new THREE.CylinderGeometry(1.1, 1.6, 14, 12), 0xb07a52, { outline: 0.06 });
-    trunk.position.set(0, 7, -HALF - 3);
-    this.scene.add(trunk);
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 9) * Math.PI * 2;
-      const leaf = toonMesh(new THREE.IcosahedronGeometry(2.6 + (i % 3) * 0.5, 1), i % 2 ? Palette.green : Palette.grassDark, { outline: 0.06 });
-      leaf.position.set(Math.cos(a) * 6, 13 + (i % 3), -HALF - 2 + Math.sin(a) * 3);
-      this.canopy.add(leaf);
-    }
-    this.scene.add(this.canopy);
+    daylight(this.scene, { top: 0x4aa0ec, bottom: 0xe6f6d8, clouds: 1, sun: [7, 14, 6], sunColor: 0xfff0c8, intensity: 3, reach: 15, center: [0, 0, -2], fill: [0xd4ecff, 0x9ac070, 0.6] });
+    this.scene.add(makeOrchard(HALF), makeBlanket(HALF), makePicnic(HALF), this.petals.points);
+    this.juice = new Burst(new THREE.IcosahedronGeometry(1, 1), toon(0xffffff, { roughness: 0.12 }), 180, 15, 0.05);
+    this.scene.add(this.juice.mesh);
 
     ring(this.players, 3.5);
     for (const p of this.players) {
       p.data.snacks = 0;
       p.data.stink = 0;
-      const basket = new THREE.Group();
-      const bowl = toonMesh(new THREE.CylinderGeometry(0.55, 0.38, 0.4, 16, 1, true), 0xd9a066, { outline: 0.03 });
-      bowl.material = (bowl.material as THREE.MeshStandardMaterial).clone();
-      (bowl.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
-      const bottom = toonMesh(new THREE.CircleGeometry(0.38, 16), 0xb07a52, { outline: false });
-      bottom.rotation.x = -Math.PI / 2;
-      bottom.position.y = -0.19;
-      const band = toonMesh(new THREE.TorusGeometry(0.55, 0.06, 6, 20), p.character.def.colors.accent, { outline: false });
-      band.rotation.x = Math.PI / 2;
-      band.position.y = 0.2;
-      basket.add(bowl, bottom, band);
+      const basket = makeBasket(p.character.def.colors.accent);
       basket.position.y = BASKET_Y;
       p.character.add(basket);
       p.data.basket = basket;
@@ -106,88 +75,23 @@ class SnackAttack extends Minigame {
       .join('');
   }
 
-  private makeFruit(kind: FruitKind): THREE.Object3D {
-    const g = new THREE.Group();
-    const stem = (y: number) => {
-      const s = toonMesh(new THREE.CylinderGeometry(0.03, 0.03, 0.18, 5), 0x7a5230, { outline: false });
-      s.position.y = y;
-      g.add(s);
-    };
-    switch (kind) {
-      case 'apple': {
-        g.add(toonMesh(new THREE.SphereGeometry(0.34, 16, 12), 0xff5a5a, { outline: 0.03 }));
-        stem(0.38);
-        const leaf = toonMesh(new THREE.SphereGeometry(0.1, 8, 6), Palette.green, { outline: false });
-        leaf.scale.set(1.4, 0.4, 0.8);
-        leaf.position.set(0.12, 0.4, 0);
-        g.add(leaf);
-        break;
-      }
-      case 'orange':
-        g.add(toonMesh(new THREE.SphereGeometry(0.34, 16, 12), 0xffa63f, { outline: 0.03 }));
-        stem(0.36);
-        break;
-      case 'banana': {
-        const b = toonMesh(new THREE.TorusGeometry(0.32, 0.11, 8, 16, Math.PI * 0.9), 0xffe14a, { outline: 0.03 });
-        b.rotation.z = Math.PI * 1.05;
-        g.add(b);
-        break;
-      }
-      case 'grapes':
-        for (const [x, y, z] of [[0, 0.15, 0], [-0.14, 0, 0.05], [0.14, 0, 0.05], [0, 0, -0.12], [-0.07, -0.15, 0], [0.07, -0.15, 0], [0, -0.28, 0]]) {
-          const grape = toonMesh(new THREE.SphereGeometry(0.12, 10, 8), 0xa66bff, { outline: 0.02 });
-          grape.position.set(x, y, z);
-          g.add(grape);
-        }
-        stem(0.3);
-        break;
-      case 'golden': {
-        const body = toonMesh(new THREE.SphereGeometry(0.34, 16, 12), Palette.yellow, { outline: 0.03, emissive: 0x6a5200 });
-        body.scale.y = 1.3;
-        g.add(body);
-        for (let i = 0; i < 5; i++) {
-          const blade = toonMesh(new THREE.ConeGeometry(0.07, 0.4, 5), Palette.green, { outline: false });
-          blade.position.set(Math.cos(i * 1.26) * 0.08, 0.6, Math.sin(i * 1.26) * 0.08);
-          blade.rotation.set(Math.sin(i * 1.26) * 0.5, 0, -Math.cos(i * 1.26) * 0.5);
-          g.add(blade);
-        }
-        break;
-      }
-      case 'rotten': {
-        const body = toonMesh(new THREE.SphereGeometry(0.36, 12, 10), 0x7f8a4a, { outline: 0.03 });
-        body.scale.set(1.1, 0.85, 1);
-        g.add(body);
-        for (let i = 0; i < 4; i++) {
-          const spot = toonMesh(new THREE.SphereGeometry(0.1, 6, 5), 0x4a3a2a, { outline: false });
-          spot.position.set(Math.cos(i * 1.6) * 0.33, Math.sin(i * 2.3) * 0.15, Math.sin(i * 1.6) * 0.33);
-          g.add(spot);
-        }
-        // Little flies buzzing around it.
-        const flies = new THREE.Group();
-        flies.name = 'flies';
-        for (let i = 0; i < 3; i++) {
-          const fly = new THREE.Mesh(new THREE.SphereGeometry(0.05, 5, 4), new THREE.MeshBasicMaterial({ color: Palette.ink }));
-          fly.position.set(Math.cos(i * 2.1) * 0.55, 0.25 + i * 0.1, Math.sin(i * 2.1) * 0.55);
-          flies.add(fly);
-        }
-        g.add(flies);
-        break;
-      }
-    }
-    return g;
-  }
-
   private drop(): void {
     const rng = this.game.rng;
     const r = rng.next();
     const frenzy = this.timeLimit - this.t < FRENZY;
     const kind: FruitKind =
       r < (frenzy ? 0.3 : 0.22) ? 'rotten' : r < (frenzy ? 0.4 : 0.3) ? 'golden' : rng.pick(['apple', 'orange', 'banana', 'grapes'] as const);
-    const mesh = this.makeFruit(kind);
+    const mesh: THREE.Mesh = makeFruit(kind);
+    if (kind === 'rotten') {
+      const flies = makeFlies();
+      flies.name = 'flies';
+      mesh.add(flies);
+    }
+    if (kind === 'golden') mesh.add(glow(0xffc23a, 1.5, 0.45));
     mesh.position.set(rng.range(-HALF + 0.7, HALF - 0.7), 11 + rng.next() * 2, rng.range(-HALF + 0.7, HALF - 0.7));
     const shadow = new THREE.Mesh(this.shadowGeo, this.shadowMat);
     shadow.rotation.x = -Math.PI / 2;
-    shadow.position.set(mesh.position.x, 0.03, mesh.position.z);
+    shadow.position.set(mesh.position.x, 0.06, mesh.position.z);
     this.scene.add(mesh, shadow);
     this.fruit.push({ mesh, shadow, kind, vy: -2 - rng.next() * 2, spin: rng.range(-3, 3), id: this.dropped++ });
   }
@@ -198,10 +102,13 @@ class SnackAttack extends Minigame {
   }
 
   private splat(f: Fruit): void {
-    const color = f.kind === 'rotten' ? 0x6b6a3a : f.kind === 'golden' ? Palette.yellow : f.kind === 'grapes' ? 0xa66bff : f.kind === 'orange' ? 0xffa63f : f.kind === 'banana' ? 0xffe14a : 0xff5a5a;
-    const mesh = new THREE.Mesh(new THREE.CircleGeometry(0.55, 10), new THREE.MeshBasicMaterial({ color, transparent: true }));
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(f.mesh.position.x, 0.02, f.mesh.position.z);
+    const color = JUICE[f.kind];
+    const mesh = new THREE.Mesh(blobGeometry(f.id % 5, 0.05), toon(color, { transparent: true, roughness: 0.1 }));
+    mesh.scale.set(0.68, 1, 0.68);
+    mesh.rotation.y = f.id;
+    mesh.receiveShadow = true;
+    mesh.position.set(f.mesh.position.x, 0.035, f.mesh.position.z);
+    this.juice.emit(f.mesh.position, 14, { color, speed: 3, up: 3, size: 0.075, life: 0.7 });
     this.scene.add(mesh);
     this.splats.push({ mesh, life: 1.5 });
   }
@@ -305,6 +212,7 @@ class SnackAttack extends Minigame {
           this.splat(f);
         } else {
           p.character.setExpression('happy');
+          this.juice.emit(f.mesh.position, f.kind === 'golden' ? 22 : 8, { color: f.kind === 'golden' ? [0xffd23f, 0xfff0b8] : JUICE[f.kind], speed: 2.5, up: 3, size: 0.06, life: 0.6 });
           this.game.audio.play(f.kind === 'golden' ? 'star' : 'coin');
         }
         this.renderScore();
@@ -315,20 +223,20 @@ class SnackAttack extends Minigame {
 
   animate(dt: number): void {
     super.animate(dt);
-    this.canopy.rotation.z = Math.sin(this.t * 0.8) * 0.01;
-    this.canopy.position.y = Math.sin(this.t * 1.3) * 0.08;
+    this.petals.update(dt);
+    this.juice.update(dt);
     for (const f of this.fruit) {
       const flies = f.mesh.getObjectByName('flies');
       if (flies) flies.rotation.y = this.t * 9;
     }
     for (const p of this.players) {
       // Stinky players wobble their basket.
-      const basket = p.data.basket as THREE.Group;
+      const basket = p.data.basket as THREE.Mesh;
       basket.rotation.z = (p.data.stink as number) > 0 ? Math.sin(this.t * 20) * 0.15 : 0;
     }
     for (const s of [...this.splats]) {
       s.life -= dt;
-      (s.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, s.life);
+      (s.mesh.material as THREE.MeshStandardMaterial).opacity = Math.min(1, s.life);
       if (s.life <= 0) {
         this.scene.remove(s.mesh);
         this.splats.splice(this.splats.indexOf(s), 1);

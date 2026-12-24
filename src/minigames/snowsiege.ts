@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { snowTheme } from '../audio/songs/minigameThemes';
-import { Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { toon } from '../render/toon';
 import { face, moveAnim, scorePanel, separate, stick } from './common';
+import { Burst, daylight, Drift, glow } from './landscape';
+import { lampLights, makeFort, makeHamlet, makeLines, makeSnowball, makeSnowfield, makeSnowman, makeSnowWoods } from './snowsiegeProps';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const HALF_X = 6;
@@ -17,6 +17,9 @@ const COOLDOWN = 0.42;
 const SPLASH = 1.35;
 const STUN = 0.6;
 const NEEDED = 7;
+/** Above every bump in the trodden snow. */
+const RETICLE_Y = 0.09;
+const RIM = new THREE.RingGeometry(SPLASH - 0.07, SPLASH, 64);
 const FORT = new THREE.Vector3(0, 1.6, 8.6);
 const SNOWMEN: [number, number][] = [
   [-3.2, -3.5],
@@ -50,6 +53,9 @@ class SnowballSiege extends Minigame {
   private made = 0;
   private cpuErr = new THREE.Vector3();
   private board!: HTMLDivElement;
+  private powder!: Burst;
+  private kick = 0;
+  private flakes = new Drift(420, [-17, 0, -20], [17, 14, 12], [0.6, -1.5, 0.25], { color: 0xffffff, size: 0.13, opacity: 0.95 });
 
   private get solo(): MinigamePlayer {
     return this.players.find((p) => p.team === 0)!;
@@ -60,40 +66,24 @@ class SnowballSiege extends Minigame {
   }
 
   protected setup(): void {
-    arenaBasics(this.scene, [0x9fc8f0, 0xf0f6ff], 0xdfeaf8, -0.4);
-    const field = toonMesh(new THREE.BoxGeometry(HALF_X * 2 + 1, 0.6, 22), 0xf6faff, { outline: 0.05 });
-    field.position.set(0, -0.3, 0);
-    this.scene.add(field);
-    const goal = new THREE.Mesh(new THREE.PlaneGeometry(HALF_X * 2, 0.5), new THREE.MeshBasicMaterial({ color: Palette.coral }));
-    goal.rotation.x = -Math.PI / 2;
-    goal.position.set(0, 0.01, GOAL_Z);
-    this.scene.add(goal);
-    for (const x of [-HALF_X, HALF_X]) {
-      const pole = toonMesh(new THREE.CylinderGeometry(0.06, 0.06, 2.2, 8), Palette.ink, { outline: false });
-      pole.position.set(x, 1.1, GOAL_Z);
-      const flag = toonMesh(new THREE.BoxGeometry(0.8, 0.5, 0.04), Palette.coral, { outline: 0.02 });
-      flag.position.set(x + (x < 0 ? 0.4 : -0.4), 1.95, GOAL_Z);
-      this.scene.add(pole, flag);
-    }
-    // Snow fort the solo player throws from.
-    const fort = toonMesh(new THREE.BoxGeometry(4, 1.4, 1.6), 0xe0ecff, { outline: 0.05 });
-    fort.position.set(0, 0.7, FORT.z);
-    this.scene.add(fort);
-    for (let i = 0; i < 5; i++) {
-      const crenel = toonMesh(new THREE.BoxGeometry(0.5, 0.5, 1.6), 0xe0ecff, { outline: 0.03 });
-      crenel.position.set(-1.8 + i * 0.9, 1.65, FORT.z);
-      this.scene.add(crenel);
-    }
-    for (const [x, z] of SNOWMEN) {
-      const low = toonMesh(new THREE.SphereGeometry(0.6, 16, 12), 0xffffff, { outline: 0.03 });
-      low.position.set(x, 0.5, z);
-      const high = toonMesh(new THREE.SphereGeometry(0.4, 16, 12), 0xffffff, { outline: 0.03 });
-      high.position.set(x, 1.3, z);
-      const nose = toonMesh(new THREE.ConeGeometry(0.07, 0.3, 6), 0xff9a4a, { outline: false });
-      nose.rotation.x = Math.PI / 2;
-      nose.position.set(x, 1.3, z + 0.45);
-      this.scene.add(low, high, nose);
-    }
+    daylight(this.scene, { top: 0x3f5cb8, bottom: 0xf2b8c8, clouds: 0.7, sun: [11, 10, 5], sunColor: 0xffd2a6, intensity: 2.5, reach: 16, center: [0, 0, -1], haze: [34, 80], fill: [0x9db8ff, 0x8f8ad0, 0.75] });
+    const field = { halfX: HALF_X, start: START_Z, goal: GOAL_Z };
+    this.scene.add(makeSnowfield(field), makeLines(field), makeFort(FORT.z, this.solo.character.def.colors.accent), makeHamlet(field), makeSnowWoods(field), this.flakes.points);
+    SNOWMEN.forEach(([x, z], i) => {
+      const man = makeSnowman(i);
+      man.position.set(x, 0, z);
+      this.scene.add(man);
+    });
+    lampLights(field).forEach((at) => {
+      const halo = glow(0xffb050, 2.6, 0.5);
+      halo.position.copy(at);
+      this.scene.add(halo);
+      const lamp = new THREE.PointLight(0xffa850, 14, 8, 1.7);
+      lamp.position.copy(at).setY(at.y - 0.4);
+      this.scene.add(lamp);
+    });
+    this.powder = new Burst(new THREE.IcosahedronGeometry(1, 1), toon(0xffffff, { roughness: 0.9 }), 200, 11, 0.04);
+    this.scene.add(this.powder.mesh);
 
     const solo = this.solo;
     solo.character.position.set(0, 1.4, FORT.z - 0.2);
@@ -103,9 +93,9 @@ class SnowballSiege extends Minigame {
       p.data.vel = new THREE.Vector3();
       this.respawn(p, i);
     });
-    this.reticle = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.7, 24), new THREE.MeshBasicMaterial({ color: solo.character.def.colors.accent }));
+    this.reticle = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.68, 6), new THREE.MeshBasicMaterial({ color: solo.character.def.colors.accent }));
     this.reticle.rotation.x = -Math.PI / 2;
-    this.reticle.position.y = 0.03;
+    this.reticle.position.y = RETICLE_Y;
     this.scene.add(this.reticle);
 
     this.camera.position.set(0, 17, 14.5);
@@ -124,10 +114,12 @@ class SnowballSiege extends Minigame {
   }
 
   private throwBall(): void {
-    const mesh = toonMesh(new THREE.SphereGeometry(0.28, 12, 10), 0xffffff, { outline: 0.02 });
-    const marker = new THREE.Mesh(new THREE.CircleGeometry(SPLASH, 24), new THREE.MeshBasicMaterial({ color: Palette.sky, transparent: true, opacity: 0.35 }));
+    const mesh = makeSnowball();
+    const marker = new THREE.Mesh(new THREE.CircleGeometry(SPLASH, 48), new THREE.MeshBasicMaterial({ color: 0x2f62d8, transparent: true, opacity: 0.32, depthWrite: false }));
     marker.rotation.x = -Math.PI / 2;
-    marker.position.set(this.aim.x, 0.02, this.aim.z);
+    marker.position.set(this.aim.x, 0.07, this.aim.z);
+    const rim = new THREE.Mesh(RIM, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 }));
+    marker.add(rim);
     const from = FORT.clone().add(new THREE.Vector3(0, 1, -0.6));
     mesh.position.copy(from);
     this.scene.add(mesh, marker);
@@ -182,7 +174,7 @@ class SnowballSiege extends Minigame {
     this.aim.addScaledVector(dir, AIM_SPEED * dt);
     this.aim.x = THREE.MathUtils.clamp(this.aim.x, -HALF_X, HALF_X);
     this.aim.z = THREE.MathUtils.clamp(this.aim.z, START_Z - 1, GOAL_Z + 1);
-    this.reticle.position.set(this.aim.x, 0.03, this.aim.z);
+    this.reticle.position.set(this.aim.x, RETICLE_Y, this.aim.z);
     if (fire && this.cool <= 0) {
       this.throwBall();
       this.cool = COOLDOWN;
@@ -228,6 +220,7 @@ class SnowballSiege extends Minigame {
       const k = Math.min(1, b.t / FLIGHT);
       b.mesh.position.lerpVectors(b.from, b.to, k);
       b.mesh.position.y += Math.sin(k * Math.PI) * 3;
+      b.mesh.rotation.x -= dt * 9;
       if (k < 1) continue;
       for (const r of this.runners) {
         const c = r.character.position;
@@ -238,6 +231,7 @@ class SnowballSiege extends Minigame {
         r.character.setExpression('surprised');
       }
       this.game.audio.play('pop');
+      this.powder.emit(b.to, 46, { color: [0xffffff, 0xd6e6ff], speed: 3.6, up: 4, size: 0.13, life: 0.9, spread: 0.3 });
       this.scene.remove(b.mesh, b.marker);
       this.balls.splice(this.balls.indexOf(b), 1);
     }
@@ -246,6 +240,13 @@ class SnowballSiege extends Minigame {
   animate(dt: number): void {
     super.animate(dt);
     this.reticle.rotation.z += dt * 2;
+    this.kick += dt;
+    if (this.kick > 0.13) {
+      this.kick = 0;
+      for (const r of this.runners) if (r.character.pose === 'walk') this.powder.emit(r.character.position, 2, { color: 0xeaf2ff, speed: 0.7, up: 1.6, size: 0.055, life: 0.5 });
+    }
+    this.powder.update(dt);
+    this.flakes.update(dt);
   }
 
   protected standing(p: MinigamePlayer): number | number[] {
