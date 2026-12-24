@@ -22,7 +22,7 @@ import { DiceBlock } from '../board/dice';
 import { makeGate } from '../board/gate';
 import { ITEM_IDS, ITEMS, rollItem, type ItemId } from '../board/items';
 import { BOARDS } from '../board';
-import type { BoardDef, Space } from '../board/types';
+import type { BoardContext, BoardDef, BoardRules, Space } from '../board/types';
 import { buildSpaces, SPACE_TOP } from '../board/view';
 import { Character } from '../characters/character';
 import { ROSTER } from '../characters/roster';
@@ -69,6 +69,8 @@ interface BoardSnapshot {
   players: { spaceId: number; coins: number; stars: number; item: ItemId | null; hp: number; stats: PlayerStats }[];
   piles: CoinPile[];
   traps: Trap[];
+  /** Whatever the board's own rules need to pick up where they left off. */
+  rules: unknown;
 }
 
 export interface PlayerStats {
@@ -120,10 +122,16 @@ export class BoardScene implements Scene {
   private adj: number[][] = [];
   /** Coins spilled by knocked-out players, waiting to be scooped up. */
   private piles: CoinPile[] = [];
-  private pileViews: { mesh: THREE.Group; remove: () => void }[] = [];
+  private pileViews: { mesh: THREE.Group; move: (by: THREE.Vector3) => void; remove: () => void }[] = [];
   /** Snap Traps waiting on spaces. */
   private traps: Trap[] = [];
   private trapViews: THREE.Group[] = [];
+  /** The board's own mechanics, if it has any. */
+  private rules: BoardRules | null = null;
+  /** Where every space was last time anyone looked, to carry things along when rules move one. */
+  private spaceAt: THREE.Vector3[] = [];
+  /** Who was knocked out while the rules were running. */
+  private floored: BoardPlayer | null = null;
 
   enter(game: Game): void {
     this.game = game;
@@ -136,7 +144,8 @@ export class BoardScene implements Scene {
     // The sun's shadow box is small, so it follows the camera round the board.
     this.scene.add(this.sun.target);
     this.board.buildScenery(this.scene, this.spaces);
-    this.scene.add(buildSpaces(this.spaces));
+    // Rules are created later, so tiles and stepping stones cover every path a board can ever open.
+    if (!this.board.ownTiles) this.scene.add(buildSpaces(this.spaces));
     this.buildGates();
 
     this.star = makeStar(0.7);
@@ -163,6 +172,8 @@ export class BoardScene implements Scene {
       });
     }
     this.spreadPlayers(true);
+    this.spaceAt = this.spaces.map((s) => s.pos.clone());
+    this.rules = this.board.rules?.(this.context()) ?? null;
 
     this.runner = new MinigameRunner(game);
     this.hud = new Hud(game.ui, this.camera);
@@ -170,7 +181,9 @@ export class BoardScene implements Scene {
     this.hud.setTurn(1, game.session.turns);
 
     // Open on an overview of the whole board.
-    this.camTarget.set(0, 0, 2);
+    const view = this.board.overview;
+    this.camTarget.copy(view?.at ?? new THREE.Vector3(0, 0, 2));
+    this.zoom = this.zoomTarget = view?.zoom ?? 2.6;
     this.camFocus.copy(this.camTarget);
     game.renderer.setView(this.scene, this.camera);
     game.audio.playSong(this.board.song);
@@ -191,6 +204,7 @@ export class BoardScene implements Scene {
   private async run(): Promise<void> {
     const turns = this.game.session.turns;
     await this.say(`Welcome to ${this.board.name}! Buy stars for ${STAR_COST} coins. Most stars after ${turns} turns wins!`, undefined, 3);
+    if (this.board.intro) await this.say(this.board.intro, undefined, 4);
     this.zoomTarget = 1;
     await this.moveStar(true);
 
@@ -198,11 +212,16 @@ export class BoardScene implements Scene {
       this.hud.setTurn(this.turn, turns);
       if (turns >= 10 && this.turn === turns - 4) await this.lastFiveEvent();
       if (this.turnOrder.length !== this.players.length) this.turnOrder = this.players.map((_, i) => i);
+      if (this.rules?.roundStart) {
+        await this.checkpoint(`turn${this.turn}-rules`);
+        await this.rules.roundStart(this.turn);
+      }
       for (const [n, i] of [...this.turnOrder].entries()) {
         await this.checkpoint(`turn${this.turn}-p${n}`);
         this.active = i;
         this.refreshHud();
         await this.playerTurn(this.players[i]);
+        await this.rules?.turnEnd?.(this.players[i]);
       }
       this.active = -1;
       this.refreshHud();
@@ -216,6 +235,7 @@ export class BoardScene implements Scene {
   private async playerTurn(p: BoardPlayer): Promise<void> {
     this.focus(p.character.position);
     await this.say(`${p.character.def.name}'s turn!`, undefined, 1.0);
+    await this.rules?.turnStart?.(p);
 
     const dice = await this.itemPhase(p);
     let roll = 0;
@@ -230,6 +250,8 @@ export class BoardScene implements Scene {
     let knockedOut = false;
     while (steps > 0) {
       const here = this.spaces[p.spaceId];
+      // A board's rules can leave a space with nowhere to go.
+      if (!here.next.length) break;
       const nextId = here.next.length > 1 ? await this.chooseBranch(p, here) : here.next[0];
       await this.hop(p, this.spaces[nextId].pos);
       p.spaceId = nextId;
@@ -241,8 +263,17 @@ export class BoardScene implements Scene {
         knockedOut = true;
         break;
       }
-      if (nextId === this.starSpace) await this.offerStar(p);
-      if (this.spaces[nextId].type === 'shop') await this.shop(p);
+      this.floored = null;
+      const stop = await this.rules?.step?.(p, here.id);
+      if (stop === 'stop') steps = 0;
+      if (stop === 'out' || this.floored === p) {
+        knockedOut = true;
+        break;
+      }
+      // Rules may have carried the player somewhere else.
+      const at = p.spaceId;
+      if (at === this.starSpace) await this.offerStar(p);
+      if (this.spaces[at].type === 'shop') await this.shop(p);
     }
     counter.remove();
     if (!knockedOut) await this.land(p);
@@ -284,8 +315,9 @@ export class BoardScene implements Scene {
 
   private async hop(p: BoardPlayer, to: THREE.Vector3): Promise<void> {
     const ch = p.character;
+    delete ch.userData.slide;
     const from = ch.position.clone();
-    const target = to.clone().setY(SPACE_TOP);
+    const target = to.clone().setY(to.y + SPACE_TOP);
     ch.rotation.y = Math.atan2(target.x - from.x, target.z - from.z);
     ch.pose = 'walk';
     ch.moveSpeed = 1;
@@ -315,7 +347,7 @@ export class BoardScene implements Scene {
       // Cone points up; tip it forward, then yaw toward the path.
       arrow.rotation.order = 'YXZ';
       arrow.rotation.set(Math.PI / 2, Math.atan2(dir.x, dir.z), 0);
-      arrow.position.copy(here.pos).addScaledVector(dir, 1.6).setY(0.9);
+      arrow.position.copy(here.pos).addScaledVector(dir, 1.6).setY(here.pos.y + 0.9);
       arrow.userData.dir = dir;
       this.scene.add(arrow);
       this.arrows.push(arrow);
@@ -362,8 +394,8 @@ export class BoardScene implements Scene {
     for (const s of this.spaces) {
       if (!s.gate) continue;
       const from = this.spaces.find((o) => o.next.includes(s.id))!;
-      const gate = makeGate();
-      gate.position.lerpVectors(from.pos, s.pos, 0.55).setY(0);
+      const gate = (this.board.makeGate ?? makeGate)();
+      gate.position.lerpVectors(from.pos, s.pos, 0.55);
       gate.rotation.y = Math.atan2(s.pos.x - from.pos.x, s.pos.z - from.pos.z);
       this.scene.add(gate);
       this.gates.set(s.id, gate);
@@ -398,6 +430,8 @@ export class BoardScene implements Scene {
         : space.type === 'red' || space.type === 'villain'
           ? 'red'
           : this.game.rng.pick(['blue', 'red'] as const);
+    if (space.type === 'happening') p.stats.happenings++;
+    if (await this.rules?.land?.(p)) return;
     switch (space.type) {
       case 'blue':
       case 'start':
@@ -436,9 +470,13 @@ export class BoardScene implements Scene {
   }
 
   private async happening(p: BoardPlayer): Promise<void> {
-    p.stats.happenings++;
     p.character.setExpression('surprised');
     await this.say(`${this.board.happening.title} ${this.board.happening.description}`, undefined, 1.6);
+    if (this.rules?.happening) {
+      await this.rules.happening(p);
+      this.focus(p.character.position);
+      return;
+    }
     const choices = this.spaces.filter((s) => s.type === 'blue' && s.pos.distanceTo(this.spaces[p.spaceId].pos) > 12);
     const dest = this.game.rng.pick(choices);
     if (this.board.happening.style === 'warp') {
@@ -451,7 +489,7 @@ export class BoardScene implements Scene {
     this.game.audio.play('boom');
     const ch = p.character;
     const from = ch.position.clone();
-    const to = dest.pos.clone().setY(SPACE_TOP);
+    const to = dest.pos.clone().setY(dest.pos.y + SPACE_TOP);
     ch.pose = 'jump';
     await this.tasks.tween(
       1.6,
@@ -516,7 +554,7 @@ export class BoardScene implements Scene {
     const dest = this.game.rng.pick(candidates);
     this.starSpace = dest.id;
     this.star.visible = true;
-    this.star.position.copy(dest.pos).setY(2.2);
+    this.star.position.copy(dest.pos).setY(dest.pos.y + 2.2);
     const back = this.camFocus.clone();
     this.focus(dest.pos);
     this.game.audio.play('star');
@@ -722,7 +760,7 @@ export class BoardScene implements Scene {
     this.game.audio.play('jump');
     await this.tasks.tween(0.3, (k) => ch.scale.setScalar(Math.max(0.01, 1 - k)));
     p.spaceId = spaceId;
-    ch.position.copy(this.spaces[spaceId].pos).setY(SPACE_TOP);
+    ch.position.copy(this.topOf(spaceId));
     this.focus(ch.position);
     await this.tasks.sleep(0.4);
     this.game.audio.play('star');
@@ -919,7 +957,7 @@ export class BoardScene implements Scene {
     ch.pose = 'idle';
     this.game.audio.play('boom');
     const ring = makeShockwave();
-    ring.position.copy(ch.position).setY(0.3);
+    ring.position.copy(ch.position).setY(base + 0.05);
     this.scene.add(ring);
     const mat = ring.material as THREE.MeshBasicMaterial;
     await this.tasks.tween(
@@ -942,7 +980,7 @@ export class BoardScene implements Scene {
   private async bowlingBoulder(p: BoardPlayer): Promise<void> {
     const path = pathAhead(this.spaces, p.spaceId, 10);
     const rock = makeBoulder();
-    const startPos = this.spaces[p.spaceId].pos.clone().setY(SPACE_TOP + 0.9);
+    const startPos = this.topOf(p.spaceId, 0.9);
     rock.position.copy(startPos).setY(startPos.y + 6);
     this.scene.add(rock);
     this.focus(startPos);
@@ -951,7 +989,7 @@ export class BoardScene implements Scene {
     const hit = new Set<BoardPlayer>();
     for (const id of path) {
       const from = rock.position.clone();
-      const to = this.spaces[id].pos.clone().setY(SPACE_TOP + 0.9);
+      const to = this.topOf(id, 0.9);
       const dir = to.clone().sub(from);
       const axis = new THREE.Vector3(dir.z, 0, -dir.x).normalize();
       const spin = dir.length() / 0.9;
@@ -1049,7 +1087,7 @@ export class BoardScene implements Scene {
       near.slice(0, n).map(async (spaceId, i) => {
         const share = Math.floor(amount / n) + (i < amount % n ? 1 : 0);
         const coin = makeCoin(0.3);
-        const to = this.spaces[spaceId].pos.clone().setY(SPACE_TOP + 0.2);
+        const to = this.topOf(spaceId, 0.2);
         this.scene.add(coin);
         await this.tasks.tween(
           0.8,
@@ -1087,7 +1125,7 @@ export class BoardScene implements Scene {
     this.renderTraps();
     counter.style.visibility = 'hidden';
     const jaws = makeTrap(PlayerColors[trap.owner % PlayerColors.length]);
-    jaws.position.copy(this.spaces[p.spaceId].pos).setY(SPACE_TOP);
+    jaws.position.copy(this.topOf(p.spaceId));
     this.scene.add(jaws);
     this.game.audio.play('pop');
     await this.tasks.tween(0.25, (k) => jaws.scale.set(1 + k * 0.4, 1 + Math.sin(k * Math.PI) * 2, 1 + k * 0.4), easeOut);
@@ -1107,7 +1145,7 @@ export class BoardScene implements Scene {
       const slot = others.indexOf(pile);
       const mesh = makePile(pile.amount);
       const angle = slot * 2.1 + 0.6;
-      mesh.position.copy(this.spaces[pile.spaceId].pos).setY(SPACE_TOP);
+      mesh.position.copy(this.topOf(pile.spaceId));
       mesh.position.x += Math.cos(angle) * 0.75;
       mesh.position.z += Math.sin(angle) * 0.75;
       this.scene.add(mesh);
@@ -1118,6 +1156,10 @@ export class BoardScene implements Scene {
       label.el.title = `${this.players[pile.owner].character.def.name}'s spilled coins`;
       return {
         mesh,
+        move: (by) => {
+          mesh.position.add(by);
+          at.add(by);
+        },
         remove: () => {
           this.scene.remove(mesh);
           label.remove();
@@ -1130,7 +1172,7 @@ export class BoardScene implements Scene {
     for (const v of this.trapViews) this.scene.remove(v);
     this.trapViews = this.traps.map((t) => {
       const mesh = makeTrap(PlayerColors[t.owner % PlayerColors.length]);
-      mesh.position.copy(this.spaces[t.spaceId].pos).setY(SPACE_TOP);
+      mesh.position.copy(this.topOf(t.spaceId));
       mesh.position.x -= 0.6;
       mesh.scale.setScalar(0.7);
       this.scene.add(mesh);
@@ -1308,14 +1350,21 @@ export class BoardScene implements Scene {
       players: this.players.map((p) => ({ spaceId: p.spaceId, coins: p.coins, stars: p.stars, item: p.item, hp: p.hp, stats: { ...p.stats } })),
       piles: this.piles.map((o) => ({ ...o })),
       traps: this.traps.map((t) => ({ ...t })),
+      rules: this.rules?.save() ?? null,
     };
   }
 
   private restore(s: BoardSnapshot): void {
     this.game.rng.reset(s.rng);
+    // First, since everything below is placed on spaces the rules may move.
+    if (this.rules && JSON.stringify(s.rules) !== JSON.stringify(this.rules.save())) {
+      this.rules.load(s.rules);
+      this.pathsChanged();
+    }
     if (s.starSpace !== this.starSpace && s.starSpace >= 0) {
       this.star.visible = true;
-      this.star.position.copy(this.spaces[s.starSpace].pos).setY(2.2);
+      this.star.position.copy(this.spaces[s.starSpace].pos);
+      this.star.position.y += 2.2;
     }
     this.starSpace = s.starSpace;
     this.roundColors = [...s.roundColors];
@@ -1343,6 +1392,7 @@ export class BoardScene implements Scene {
     let h = this.turn * 31 + this.active + this.starSpace * 7 + (this.runner?.active ? 1000 : 0);
     for (const p of this.players) h = Math.imul(h, 16777619) ^ (p.spaceId * 997 + p.coins * 31 + p.stars + p.hp * 7919);
     h = Math.imul(h, 16777619) ^ (this.piles.length * 131 + this.traps.length);
+    if (this.rules) for (const ch of JSON.stringify([this.rules.save(), this.spaces.map((s) => s.next)])) h = Math.imul(h, 16777619) ^ ch.charCodeAt(0);
     return h >>> 0;
   }
 
@@ -1404,7 +1454,102 @@ export class BoardScene implements Scene {
   }
 
   private focus(p: THREE.Vector3): void {
-    this.camTarget.copy(p).setY(0);
+    // Follow the ground, not the jump: the height comes from the closest space.
+    let near = Infinity;
+    let y = 0;
+    for (const s of this.spaces) {
+      const d = s.pos.distanceToSquared(p);
+      if (d < near) {
+        near = d;
+        y = s.pos.y;
+      }
+    }
+    this.camTarget.copy(p).setY(y);
+  }
+
+  /** A space's walking surface, or a point `lift` above it. */
+  private topOf(id: number, lift = 0): THREE.Vector3 {
+    const { x, y, z } = this.spaces[id].pos;
+    return new THREE.Vector3(x, y + SPACE_TOP + lift, z);
+  }
+
+  /** Paths were rewired or spaces moved: whatever stands on a space goes along with it. */
+  private pathsChanged(): void {
+    this.adj = neighbors(this.spaces);
+    const by = new THREE.Vector3();
+    for (const s of this.spaces) {
+      by.subVectors(s.pos, this.spaceAt[s.id]);
+      if (by.lengthSq() < 1e-12) continue;
+      this.spaceAt[s.id].copy(s.pos);
+      for (const p of this.players) {
+        if (p.spaceId !== s.id) continue;
+        p.character.position.add(by);
+        (p.character.userData.slide as THREE.Vector3 | undefined)?.add(by);
+      }
+      this.piles.forEach((o, i) => o.spaceId === s.id && this.pileViews[i].move(by));
+      this.traps.forEach((o, i) => o.spaceId === s.id && this.trapViews[i].position.add(by));
+      if (this.starSpace === s.id) this.star.position.add(by);
+    }
+  }
+
+  /** What a board's own rules get to work with. */
+  private context(): BoardContext {
+    return {
+      spaces: this.spaces,
+      scene: this.scene,
+      players: this.players,
+      rng: this.game.rng,
+      say: (text, auto, speaker) => this.say(text, speaker, auto),
+      ask: (p, prompt, options, cpu) => this.ask(p, prompt, options, cpu),
+      focus: (at) => this.focus(at),
+      zoom: (k) => (this.zoomTarget = k),
+      tween: (s, step, ease) => this.tasks.tween(s, step, ease),
+      sleep: (s) => this.tasks.sleep(s),
+      sound: (name) => this.game.audio.play(name),
+      coins: (p, n) => this.changeCoins(p, n),
+      hurt: async (p, dmg) => {
+        const out = await this.hurt(p, dmg);
+        if (out) this.floored = p;
+        return out;
+      },
+      walk: async (p, id) => {
+        await this.hop(p, this.spaces[id].pos);
+        p.spaceId = id;
+        p.character.pose = 'idle';
+      },
+      carry: async (p, id, via, seconds, pose = 'idle') => {
+        const ch = p.character;
+        const curve = new THREE.CatmullRomCurve3([ch.position.clone(), ...via, this.topOf(id)], false, 'centripetal');
+        delete ch.userData.slide;
+        ch.pose = pose;
+        const next = new THREE.Vector3();
+        await this.tasks.tween(
+          seconds,
+          (k) => {
+            curve.getPointAt(k, ch.position);
+            curve.getTangentAt(Math.min(k, 0.999), next);
+            if (Math.hypot(next.x, next.z) > 0.05) ch.rotation.y = Math.atan2(next.x, next.z);
+            if (this.players[this.active] === p || this.active < 0) this.focus(ch.position);
+          },
+          linear,
+        );
+        p.spaceId = id;
+        ch.land();
+        ch.pose = 'idle';
+      },
+      warp: (p, id) => this.warp(p, id),
+      place: (p, id) => {
+        p.spaceId = id;
+        this.spreadPlayers(false);
+      },
+      distance: (from, to) => distance(this.spaces, from, to),
+      offerStar: async (p) => {
+        if (p.spaceId === this.starSpace) await this.offerStar(p);
+      },
+      starSpace: () => this.starSpace,
+      pathsChanged: () => this.pathsChanged(),
+      settle: () => this.spreadPlayers(false),
+    };
   }
 
   private centroid(): THREE.Vector3 {
@@ -1426,7 +1571,7 @@ export class BoardScene implements Scene {
       list.forEach((p, i) => {
         const offset =
           list.length === 1 ? new THREE.Vector3() : new THREE.Vector3(Math.cos((i / list.length) * Math.PI * 2) * 0.55, 0, Math.sin((i / list.length) * Math.PI * 2) * 0.55);
-        const target = base.clone().add(offset).setY(SPACE_TOP);
+        const target = base.clone().add(offset).setY(base.y + SPACE_TOP);
         if (instant) p.character.position.copy(target);
         else p.character.userData.slide = target;
       });
@@ -1448,6 +1593,7 @@ export class BoardScene implements Scene {
     this.t += dt;
     this.tasks.update(dt);
     this.board.updateScenery?.(this.t);
+    this.rules?.update?.(this.t, dt);
 
     for (const [i, p] of this.players.entries()) {
       const slide = p.character.userData.slide as THREE.Vector3 | undefined;
@@ -1474,8 +1620,8 @@ export class BoardScene implements Scene {
     this.camFocus.lerp(this.camTarget, Math.min(1, dt * 3));
     this.zoom += (this.zoomTarget - this.zoom) * Math.min(1, dt * 2);
     this.camera.position.copy(this.camFocus).addScaledVector(CAMERA_OFFSET, this.zoom);
-    this.camera.lookAt(this.camFocus.x, 0.5, this.camFocus.z);
-    this.sun.target.position.set(this.camFocus.x, 0, this.camFocus.z);
+    this.camera.lookAt(this.camFocus.x, this.camFocus.y + 0.5, this.camFocus.z);
+    this.sun.target.position.copy(this.camFocus);
     this.sun.position.copy(this.sun.target.position).add(SUN_OFFSET);
     this.hud.update();
   }
