@@ -1,8 +1,7 @@
 import * as THREE from 'three';
-import { Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
 import { face, fall, knockOut, ring, stick } from './common';
+import { buildClockTower, marble } from './sets/clocktower';
+import { Bits } from './scenic';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const RADIUS = 8;
@@ -19,27 +18,16 @@ interface Ball {
 class BumperBrawl extends Minigame {
   readonly timeLimit = 45;
   private balls = new Map<MinigamePlayer, Ball>();
+  private scenery!: (t: number) => void;
+  private sparks!: Bits;
 
   protected setup(): void {
-    arenaBasics(this.scene, [0x9fd8ff, 0xffe1f0], 0x7cc8ec);
-    const top = toonMesh(new THREE.CylinderGeometry(RADIUS, RADIUS, 0.6, 64), Palette.mint, { outline: 0.08 });
-    top.position.y = -0.3;
-    const rim = toonMesh(new THREE.TorusGeometry(RADIUS, 0.18, 10, 64), Palette.cream, { outline: 0.04 });
-    rim.rotation.x = Math.PI / 2;
-    const base = toonMesh(new THREE.CylinderGeometry(RADIUS * 0.95, 2, 6, 64), Palette.lavender, { outline: 0.08 });
-    base.position.y = -3.6;
-    this.scene.add(top, rim, base);
-    // Concentric stripes help judge distance to the edge.
-    for (const r of [3, 5.5]) {
-      const stripe = new THREE.Mesh(new THREE.RingGeometry(r - 0.15, r + 0.15, 64), new THREE.MeshBasicMaterial({ color: Palette.cream }));
-      stripe.rotation.x = -Math.PI / 2;
-      stripe.position.y = 0.01;
-      this.scene.add(stripe);
-    }
+    this.scenery = buildClockTower(this.scene, RADIUS);
+    this.sparks = new Bits(this.scene, 90, { glow: 3, gravity: 9 });
 
     ring(this.players, 5);
     for (const p of this.players) {
-      const mesh = toonMesh(new THREE.SphereGeometry(BALL, 32, 20), p.character.def.colors.accent, { outline: 0.04 });
+      const mesh = marble(BALL, p.character.def.colors.accent);
       mesh.position.copy(p.character.position).setY(BALL);
       this.scene.add(mesh);
       this.balls.set(p, { mesh, vel: new THREE.Vector3() });
@@ -99,6 +87,7 @@ class BumperBrawl extends Minigame {
           const impulse = rel * 1.35 + 1.5;
           a.vel.addScaledVector(n, -impulse);
           b.vel.addScaledVector(n, impulse);
+          this.sparks.burst(a.mesh.position.clone().addScaledVector(n, BALL), [0xffd98a, 0xffffff, 0xffa94d], 14, { speed: 5, up: 4, life: 0.5, size: 0.07 });
           this.game.audio.play('jump');
         }
       }
@@ -130,6 +119,12 @@ class BumperBrawl extends Minigame {
     }
 
     if (this.alive.length <= 1) this.finish(this.alive);
+  }
+
+  animate(dt: number): void {
+    super.animate(dt);
+    this.scenery(this.t);
+    this.sparks.update(dt);
   }
 
   timeout(): number[] {

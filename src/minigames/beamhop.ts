@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import { beamHopTheme } from '../audio/songs/beamFuseThemes';
-import { Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
 import { face, fall, knockOut, moveAnim, ring, separate, stick } from './common';
+import { buildObservatory, laser, type Observatory } from './sets/observatory';
+import { Bits } from './scenic';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const RADIUS = 7.5;
@@ -20,14 +19,15 @@ const HIGH_Y = 1.05;
 const DUCKED = 0.7;
 /** Seconds a beam blinks before it swaps height. */
 const WARN = 1.1;
-const LOW_COLOR = 0xff5f7a;
-const HIGH_COLOR = 0x5fc8ff;
+const LOW_COLOR = 0xff2f4a;
+const HIGH_COLOR = 0x2f9cff;
 const TAU = Math.PI * 2;
 
 interface Beam {
   pivot: THREE.Group;
-  glow: THREE.MeshBasicMaterial;
-  core: THREE.MeshBasicMaterial;
+  aura: THREE.ShaderMaterial;
+  /** Light on the floor under the beam: tight when it's low, wide when it's high. */
+  streak: THREE.Mesh;
   angle: number;
   high: boolean;
   on: boolean;
@@ -47,35 +47,14 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 class BeamHop extends Minigame {
   readonly timeLimit = 50;
   private beams: Beam[] = [];
+  private set!: Observatory;
+  private sparks!: Bits;
   private speed = 1.4;
   private clock = 0;
 
   protected setup(): void {
-    arenaBasics(this.scene, [0x6d5fc0, 0x1f1d4a], 0x2a2560, -14);
-    const top = toonMesh(new THREE.CylinderGeometry(RADIUS, RADIUS, 0.6, 48), 0xdcd8f2, { outline: 0.08 });
-    top.position.y = -0.3;
-    const base = toonMesh(new THREE.CylinderGeometry(RADIUS * 0.9, RADIUS * 0.5, 4, 48), 0x8f88c2, { outline: 0.08 });
-    base.position.y = -2.6;
-    this.scene.add(top, base);
-    // Floor rings and edge lights.
-    for (const r of [3, 5.2]) {
-      const band = new THREE.Mesh(new THREE.RingGeometry(r - 0.06, r + 0.06, 64), new THREE.MeshBasicMaterial({ color: 0xb4acdf }));
-      band.rotation.x = -Math.PI / 2;
-      band.position.y = 0.01;
-      this.scene.add(band);
-    }
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * TAU;
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), new THREE.MeshBasicMaterial({ color: i % 2 ? Palette.mint : Palette.butter }));
-      lamp.position.set(Math.cos(a) * (RADIUS - 0.15), 0.05, Math.sin(a) * (RADIUS - 0.15));
-      this.scene.add(lamp);
-    }
-    // The emitter in the middle.
-    const post = toonMesh(new THREE.CylinderGeometry(0.9, 1.2, 1.8, 24), 0xb8c0d8, { outline: 0.04 });
-    post.position.y = 0.9;
-    const lens = toonMesh(new THREE.SphereGeometry(0.75, 20, 14), Palette.lavender, { outline: 0.03 });
-    lens.position.y = 1.9;
-    this.scene.add(post, lens);
+    this.set = buildObservatory(this.scene, RADIUS);
+    this.sparks = new Bits(this.scene, 80, { glow: 3, gravity: 10 });
 
     // Three spokes on one rotor, so beams never cross: one from the start, a high one soon after, a third later.
     const rng = this.game.rng;
@@ -85,21 +64,11 @@ class BeamHop extends Minigame {
       { high: rng.next() < 0.5, onAt: 20, angle: Math.PI / 4 + (TAU * 2) / 3 },
     ];
     for (const s of specs) {
-      const pivot = new THREE.Group();
-      const len = RADIUS - INNER + 0.6;
-      const glow = new THREE.MeshBasicMaterial({ color: s.high ? HIGH_COLOR : LOW_COLOR, transparent: true, opacity: 0.45, depthWrite: false });
-      const core = new THREE.MeshBasicMaterial({ color: 0xffffff });
-      const outer = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, len, 12), glow);
-      const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, len, 8), core);
-      for (const m of [outer, inner]) {
-        m.rotation.z = Math.PI / 2;
-        m.position.x = INNER - 0.6 + len / 2;
-        pivot.add(m);
-      }
+      const { pivot, aura, streak } = laser(INNER - 0.6, RADIUS - INNER + 0.6, s.high ? HIGH_COLOR : LOW_COLOR);
       pivot.position.y = s.high ? HIGH_Y : LOW_Y;
       pivot.visible = false;
       this.scene.add(pivot);
-      this.beams.push({ pivot, glow, core, angle: s.angle, high: s.high, on: false, onAt: s.onAt, flipAt: 14 + rng.next() * 6 });
+      this.beams.push({ pivot, aura, streak, angle: s.angle, high: s.high, on: false, onAt: s.onAt, flipAt: 14 + rng.next() * 6 });
     }
 
     ring(this.players, 4.2);
@@ -229,6 +198,7 @@ class BeamHop extends Minigame {
           if (Math.abs(wrap(phi - (prev[i] + (step * s) / 4))) < w) {
             const tangent = new THREE.Vector3(-Math.sin(phi), 0, Math.cos(phi)).multiplyScalar(9);
             c.scale.set(1, 1, 1);
+            this.sparks.burst(c.position.clone().setY(0.9), [b.high ? HIGH_COLOR : LOW_COLOR, 0xffffff], 26, { speed: 6, up: 6, life: 0.7, size: 0.09 });
             knockOut(p, tangent.add(new THREE.Vector3(Math.cos(phi), 0, Math.sin(phi)).multiplyScalar(3)));
             this.game.audio.play('boom');
             return;
@@ -244,14 +214,18 @@ class BeamHop extends Minigame {
   animate(dt: number): void {
     super.animate(dt);
     for (const p of this.players) if (!p.alive) fall(p, dt);
+    this.set.update(this.t, this.beams[0].angle);
+    this.sparks.update(dt);
     for (const b of this.beams) {
       b.pivot.rotation.y = -b.angle;
       const y = b.high ? HIGH_Y : LOW_Y;
       b.pivot.position.y += (y - b.pivot.position.y) * Math.min(1, dt * 14);
       // Blink between both colors while a height swap is coming.
       const warn = b.on && b.flipAt - this.clock < WARN && Math.sin(this.t * 30) > 0;
-      b.glow.color.setHex(b.high !== warn ? HIGH_COLOR : LOW_COLOR);
-      b.glow.opacity = 0.55 + Math.sin(this.t * 14) * 0.08;
+      (b.aura.uniforms.color.value as THREE.Color).setHex(b.high !== warn ? HIGH_COLOR : LOW_COLOR);
+      b.aura.uniforms.power.value = 1.7 + Math.sin(this.t * 14) * 0.25;
+      b.streak.position.y = 0.035 - b.pivot.position.y;
+      b.streak.scale.z = 0.7 + b.pivot.position.y * 1.1;
     }
   }
 
