@@ -42,7 +42,7 @@ function entry(m: Model, at: V3, ry: number, s = 1): void {
   // Surround: a row of plump voussoirs.
   for (let i = 0; i <= 12; i++) {
     const a = (i / 12) * Math.PI;
-    m.add(new THREE.SphereGeometry(0.105 * s, 16, 10), i % 2 ? 0xffb7a0 : SHELL, { at: f(-Math.cos(a) * (w + 0.06 * s), h + Math.sin(a) * (w + 0.06 * s), 0.08 * s), rot, roughness: 0.35 });
+    m.add(bead(2), i % 2 ? 0xffb7a0 : SHELL, { at: f(-Math.cos(a) * (w + 0.06 * s), h + Math.sin(a) * (w + 0.06 * s), 0.08 * s), scale: 0.105 * s, rot, roughness: 0.35 });
   }
   for (const side of [-1, 1]) {
     m.add(new THREE.CapsuleGeometry(0.085 * s, h * 0.8, 6, 16), SHELL, { at: f(side * (w + 0.07 * s), h * 0.48, 0.08 * s), rot, roughness: 0.35 });
@@ -50,7 +50,7 @@ function entry(m: Model, at: V3, ry: number, s = 1): void {
   }
   m.add(new THREE.SphereGeometry(0.05 * s, 16, 12), GOLD_COLOR, { at: f(w * 0.35, h * 0.62, 0.16 * s), ...GOLD });
   m.add(bevelBox(0.02 * s, (h + w) * 0.9, 0.012, 0.004), 0x4a2a1c, { at: f(0, (h + w) * 0.48, 0.125 * s), rot });
-  m.add(bevelCylinder(0.62 * s, 0.68 * s, 0.12 * s, 32, 0.04 * s), 0xcfc3dc, { at: f(0, 0.03 * s, 0.22 * s), finish: 'stone' });
+  m.add(bevelCylinder(0.62 * s, 0.7 * s, 0.5 * s, 32, 0.04 * s), 0xcfc3dc, { at: f(0, -0.14 * s, 0.24 * s), finish: 'stone' });
   // Hanging lantern: a glowing bubble in a gold cage.
   const l = f(w + 0.3 * s, h + 0.2 * s, 0.3 * s);
   m.add(tube([f(w + 0.2 * s, h + 0.3 * s, 0), f(w + 0.28 * s, h + 0.5 * s, 0.2 * s), [l[0], l[1] + 0.16 * s, l[2]]], () => 0.022 * s, 6, 8), GOLD_COLOR, GOLD);
@@ -61,8 +61,8 @@ function entry(m: Model, at: V3, ry: number, s = 1): void {
 /** Round lit window with a gold rim and crossed bars. */
 function porthole(m: Model, at: V3, n: THREE.Vector3, r: number): void {
   const rot = aim(n);
-  m.add(new THREE.TorusGeometry(r, r * 0.2, 12, 32), GOLD_COLOR, { at, rot, ...GOLD });
-  m.add(new THREE.SphereGeometry(r, 24, 14), WINDOW, { at, rot, scale: [1, 1, 0.3], glow: 1.15, roughness: 0.1, paint: (c, x, y) => void c.multiplyScalar(1.15 - 0.55 * smooth(0, r, Math.hypot(x, y))) });
+  m.add(new THREE.TorusGeometry(r, r * 0.2, 8, 28), GOLD_COLOR, { at, rot, ...GOLD });
+  m.add(bead(2), WINDOW, { at, rot, scale: [r, r, 0.3 * r], glow: 1.15, roughness: 0.1, paint: (c, x, y) => void c.multiplyScalar(1.15 - 0.55 * smooth(0, 1, Math.hypot(x, y))) });
   const bars = new THREE.Euler(...rot);
   for (const turn of [0, Math.PI / 2]) {
     const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromEuler(bars).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), turn)));
@@ -72,11 +72,11 @@ function porthole(m: Model, at: V3, n: THREE.Vector3, r: number): void {
 }
 
 /** Spiral seashell of revolution: `R` wide at its shoulder, `H` tall, winding `turns` times. */
-function spiral(R: number, H: number, turns: number, shoulder: number, nu = 60, nv = 90): THREE.BufferGeometry {
+function spiral(R: number, H: number, turns: number, shoulder: number, nu = 52, nv = 76): THREE.BufferGeometry {
   return revolve(nu, nv, (t, v) => {
     const turn = v * turns + t / (Math.PI * 2);
     const bulge = Math.sin((turn - Math.floor(turn)) * Math.PI) ** 0.55;
-    const body = v < shoulder ? 0.82 + 0.18 * Math.sin((v / shoulder) * Math.PI * 0.5) : (1 - (v - shoulder) / (1 - shoulder)) ** 0.9;
+    const body = v < shoulder ? 0.82 + 0.18 * Math.sin((v / shoulder) * Math.PI * 0.5) : Math.max(0, 1 - (v - shoulder) / (1 - shoulder)) ** 0.9;
     return [R * body * (0.84 + 0.16 * bulge) + 0.001, v * H];
   });
 }
@@ -92,6 +92,14 @@ const whorls = (H: number, turns: number, a: number, b: number) => {
 };
 
 // ------------------------------------------------------------------ the castle
+
+/** Skips the work of a field anywhere clearly outside a ball around it. */
+function within(c: V3, r: number, s: Sdf): Sdf {
+  return (x, y, z) => {
+    const far = Math.sqrt((x - c[0]) ** 2 + (y - c[1]) ** 2 + (z - c[2]) ** 2) - r;
+    return far > 0.6 ? far : s(x, y, z);
+  };
+}
 
 /** Tower: x, z, foot radius, wall height, roof height. */
 const TOWERS: [number, number, number, number, number][] = [
@@ -109,13 +117,13 @@ export function coralCastle(): THREE.Mesh {
     const m = new Model();
     const tower = ([x, z, r, h]: (typeof TOWERS)[number]): Sdf => {
       const wall = blend(0.35, limb([x, 0, z], [x, h - 0.1, z], r, r * 0.8), ringY([x, h * 0.98, z], r * 0.78, 0.17), ringY([x, h * 0.55, z], r * 0.87, 0.1));
-      return (px, py, pz) => wall(px, py, pz) - 0.035 * Math.cos(Math.atan2(px - x, pz - z) * Math.round(r * 11)) * smooth(0.2, 0.7, Math.hypot(px - x, pz - z));
+      return within([x, h / 2, z], h / 2 + r * 1.4, (px, py, pz) => wall(px, py, pz) - 0.035 * Math.cos(Math.atan2(px - x, pz - z) * Math.round(r * 11)) * smooth(0.2, 0.7, Math.hypot(px - x, pz - z)));
     };
     // Roots that brace the towers against the current.
     const roots = Array.from({ length: 11 }, (_, i): Sdf => {
       const a = 0.62 + (i / 11) * (Math.PI * 2 - 1.05) + Math.PI / 2 - 0.1;
       const [c, s] = [Math.cos(a), Math.sin(a)];
-      return blend(0.2, limb([c * 2.1, 1.7, s * 1.8], [c * 3.6, 0.55, s * 3.1], 0.34, 0.26), limb([c * 3.6, 0.55, s * 3.1], [c * 4.6, -0.1, s * 4], 0.26, 0.2));
+      return within([c * 3.3, 0.8, s * 2.8], 2, blend(0.2, limb([c * 2.1, 1.7, s * 1.8], [c * 3.6, 0.55, s * 3.1], 0.34, 0.26), limb([c * 3.6, 0.55, s * 3.1], [c * 4.6, -0.1, s * 4], 0.26, 0.2)));
     });
     let body = blend(
       0.45,
@@ -139,10 +147,10 @@ export function coralCastle(): THREE.Mesh {
       }
     }
     const holes = windows.map(([[x, y, z], a, r]) => limb([x - Math.sin(a) * 0.12, y, z - Math.cos(a) * 0.12], [x + Math.sin(a) * 0.6, y, z + Math.cos(a) * 0.6], r * 0.95));
-    body = carve(0.08, body, ...holes, blend(0.1, limb([0, 0.6, 1.25], [0, 1.55, 1.25], 0.72), limb([0, 0.6, 2.6], [0, 1.55, 2.6], 0.72)));
+    body = carve(0.08, body, ...holes.map((h, i) => within(windows[i][0], 1, h)), blend(0.1, limb([0, 0.6, 1.25], [0, 1.55, 1.25], 0.72), limb([0, 0.6, 2.6], [0, 1.55, 2.6], 0.72)));
     const [low, mid, high] = [new THREE.Color(0xb32a6e), new THREE.Color(0xf2557e), new THREE.Color(0xff9a7a)];
     m.sculpt(body, 0xf2557e, {
-      cell: 0.088, min: [-5.3, -0.6, -4.8], max: [5.3, 6.8, 4.8], finish: 'earth', roughness: 0.62,
+      cell: 0.16, min: [-5.3, -0.6, -4.8], max: [5.3, 6.8, 4.8], finish: 'earth', roughness: 0.62,
       paint: (c, x, y, z) => {
         c.copy(low).lerp(mid, smooth(-0.2, 1.9, y)).lerp(high, smooth(2.2, 5.8, y));
         c.multiplyScalar(0.95 + fbm(x * 2.4, y * 2.4, z * 2.4) * 0.22);
@@ -173,7 +181,7 @@ export function coralCastle(): THREE.Mesh {
       const R = r * 1.12;
       const petals = Math.round(r * 9);
       m.add(revolve(petals * 8, 8, (t, v) => [R * (0.7 + 0.42 * v), h + 0.2 - v * 0.26 - Math.abs(Math.sin((t * petals) / 2)) * 0.13 * v]), roofs[i][1], { at: [x, 0.06, z], roughness: 0.35, paint: (c, px, _y, pz) => void c.multiplyScalar(0.55 + 0.6 * smooth(R * 0.8, R * 1.1, Math.hypot(px, pz))) });
-      m.add(spiral(R, H, 5, 0.1), 0xffffff, { at: [x, h + 0.1, z], roughness: 0.28, paint: whorls(H, 5, roofs[i][0], roofs[i][1]) });
+      m.add(spiral(R, H, 5, 0.1, 32, 50), 0xffffff, { at: [x, h + 0.1, z], roughness: 0.28, paint: whorls(H, 5, roofs[i][0], roofs[i][1]) });
       m.add(new THREE.SphereGeometry(r * 0.13, 24, 16), GOLD_COLOR, { at: [x, h + H + r * 0.12, z], ...GOLD });
       m.add(new THREE.ConeGeometry(r * 0.045, r * 0.5, 14), GOLD_COLOR, { at: [x, h + H + r * 0.42, z], ...GOLD });
     });
@@ -188,9 +196,9 @@ export function whelkCottage(color: number, band: number): THREE.Mesh {
   return cached(`whelk:${color}:${band}`, () => {
     const m = new Model();
     const [R, H, T] = [1.62, 3.5, 4.2];
-    m.add(spiral(R, H, T, 0.3, 80, 100), color, { rot: [0.05, 0, -0.1], roughness: 0.32, paint: whorls(H, T, color, band) });
+    m.add(spiral(R, H, T, 0.3), color, { rot: [0.05, 0, -0.1], roughness: 0.32, paint: whorls(H, T, color, band) });
     m.add(new THREE.SphereGeometry(0.09, 18, 12), GOLD_COLOR, { at: [0.36, H + 0.03, 0.17], ...GOLD });
-    entry(m, [0, 0.02, R * 0.86], 0, 1.05);
+    entry(m, [0, 0.02, R * 0.98], 0, 1.05);
     porthole(m, [1.12, 1.15, 0.95], new THREE.Vector3(1, 0.15, 0.85), 0.24);
     porthole(m, [-1.16, 1.0, 0.9], new THREE.Vector3(-1, 0.1, 0.8), 0.2);
     porthole(m, [0.18, 2.22, 0.98], new THREE.Vector3(0.1, 0.4, 1), 0.17);
@@ -219,7 +227,7 @@ export function urchinCottage(color: number, dots: number): THREE.Mesh {
         m.add(bead(), dots, { at: at(t, p, 0.015), scale: (i % 2 ? 0.045 : 0.075) * (0.7 + 0.5 * Math.sin(p)), roughness: 0.3 });
       }
     }
-    entry(m, [0, 0.02, 1.47], 0, 1.05);
+    entry(m, [0, 0.02, 1.6], 0, 1.05);
     porthole(m, at(0.95, 1.12, 0.02), new THREE.Vector3(1, 0.4, 0.75), 0.25);
     porthole(m, at(-0.95, 1.12, 0.02), new THREE.Vector3(-1, 0.4, 0.75), 0.25);
     // Pipe-sponge chimney.
@@ -233,7 +241,7 @@ export function urchinCottage(color: number, dots: number): THREE.Mesh {
 export function scallopCottage(wall: number, roof: number): THREE.Mesh {
   return cached(`scallop:${wall}:${roof}`, () => {
     const m = new Model();
-    m.add(revolve(56, 14, (t, v) => [1.28 - 0.12 * Math.sin(v * Math.PI) + noise(Math.cos(t) * 2, v * 3, Math.sin(t) * 2) * 0.04, v * 1.75]), wall, { finish: 'plaster', paint: (c, _x, y) => void c.multiplyScalar(0.7 + 0.35 * smooth(0, 0.8, y)) });
+    m.add(revolve(56, 14, (t, v) => [1.28 - 0.12 * Math.sin(v * Math.PI) + noise(Math.cos(t) * 2, v * 3, Math.sin(t) * 2) * 0.04, v * 2.15]), wall, { finish: 'plaster', paint: (c, _x, y) => void c.multiplyScalar(0.7 + 0.35 * smooth(0, 0.8, y)) });
     for (let i = 0; i < 16; i++) {
       const a = (i / 16) * Math.PI * 2;
       if (Math.cos(a) > 0.88) continue;
@@ -243,11 +251,11 @@ export function scallopCottage(wall: number, roof: number): THREE.Mesh {
     const H = 1.9;
     // Eaves tuck under so the roof has a visible thickness.
     m.add(revolve(ribs * 8, 26, (t, v) => {
-      const k = v < 0.18 ? 0.86 + (v / 0.18) * 0.14 : 1 - (v - 0.18) / 0.82;
+      const k = v < 0.18 ? 0.86 + (v / 0.18) * 0.14 : Math.max(0, 1 - (v - 0.18) / 0.82);
       const rib = Math.abs(Math.cos((t * ribs) / 2));
-      return [2.0 * k ** 0.8 * (1 + 0.05 * rib * k), 1.45 + (v < 0.18 ? 0 : H * (1 - k ** 1.5)) + (rib * 0.12 - 0.12) * k ** 3];
-    }), roof, { roughness: 0.3, paint: (c, x, y, z) => void c.multiplyScalar((0.6 + 0.5 * Math.abs(Math.cos((Math.atan2(x, z) * ribs) / 2)) ** 0.7) * (0.92 + 0.14 * Math.sin(Math.hypot(x, z) * 11)) + 0.25 * smooth(2.4, 3.3, y)) });
-    m.add(new THREE.SphereGeometry(0.17, 24, 16), GOLD_COLOR, { at: [0, 1.45 + H + 0.08, 0], ...GOLD });
+      return [2.0 * k ** 0.8 * (1 + 0.05 * rib * k), 1.88 + (v < 0.18 ? 0 : H * (1 - k ** 1.5)) + (rib * 0.12 - 0.12) * k ** 3];
+    }), roof, { roughness: 0.3, paint: (c, x, y, z) => void c.multiplyScalar((0.6 + 0.5 * Math.abs(Math.cos((Math.atan2(x, z) * ribs) / 2)) ** 0.7) * (0.92 + 0.14 * Math.sin(Math.hypot(x, z) * 11)) + 0.25 * smooth(2.8, 3.7, y)) });
+    m.add(new THREE.SphereGeometry(0.17, 24, 16), GOLD_COLOR, { at: [0, 1.88 + H + 0.08, 0], ...GOLD });
     entry(m, [0, 0.02, 1.14], 0, 1.05);
     porthole(m, [0.86, 0.98, 0.84], new THREE.Vector3(1, 0, 0.95), 0.2);
     porthole(m, [-0.86, 0.98, 0.84], new THREE.Vector3(-1, 0, 0.95), 0.2);
@@ -277,7 +285,7 @@ export function reefSign(): THREE.Group {
       for (const s of [-1, 1]) {
         const x = s * 2.55;
         const pillar = displace(blend(0.2, limb([x, 0, 0], [x - s * 0.12, 2.7, 0], 0.36, 0.22), ellipsoid([x, 0, 0], [0.62, 0.4, 0.55]), limb([x, 1.3, 0], [x + s * 0.5, 1.9, 0.1], 0.14, 0.09), limb([x, 0.9, 0.1], [x - s * 0.02, 1.5, 0.45], 0.13, 0.08)), (px, py, pz) => fbm(px * 2.4, py * 2.4, pz * 2.4) * 0.07);
-        m.sculpt(pillar, 0xff6a3d, { cell: 0.06, min: [x - 0.95, -0.2, -0.75], max: [x + 0.95, 3.2, 0.8], finish: 'earth', paint: (c, _x, y) => void c.multiplyScalar(0.55 + 0.6 * smooth(0, 1.6, y)) });
+        m.sculpt(pillar, 0xff6a3d, { cell: 0.08, min: [x - 0.95, -0.2, -0.75], max: [x + 0.95, 3.2, 0.8], finish: 'earth', paint: (c, _x, y) => void c.multiplyScalar(0.55 + 0.6 * smooth(0, 1.6, y)) });
         m.add(new THREE.SphereGeometry(0.24, 24, 16), 0xfff2e4, { at: [x - s * 0.12, 3.05, 0], roughness: 0.12, glow: 0.35 });
         m.add(new THREE.TorusGeometry(0.2, 0.06, 12, 28), GOLD_COLOR, { at: [x - s * 0.12, 2.86, 0], rot: [Math.PI / 2, 0, 0], ...GOLD });
         // Rope lashings.
@@ -301,8 +309,8 @@ const CLAM_R = 2.7;
 /** One valve, hinged at the back (-z). `up` = 1 for the lid. */
 function valve(up: 1 | -1): THREE.BufferGeometry {
   return revolve(
-    132,
-    44,
+    108,
+    32,
     (t, v) => {
       // Out along the outer face, over the lip, back along the inside.
       const inside = v > 0.6;
@@ -374,7 +382,7 @@ export function giantClam(): Clam {
   pearl.add(
     cached('pearl', () => {
       const [rose, mint] = [new THREE.Color(0xffc4e4), new THREE.Color(0xc0f4ff)];
-      return new Model().add(new THREE.SphereGeometry(0.62, 48, 32), 0xffffff, { roughness: 0.1, metalness: 0.15, glow: 0.3, paint: (c, x, y, z) => void c.lerp(rose, smooth(0, 0.6, x + noise(x * 2, y * 2, z * 2) * 0.3) * 0.7).lerp(mint, smooth(0, 0.6, y - x * 0.4) * 0.6) });
+      return new Model().add(new THREE.SphereGeometry(0.62, 44, 26), 0xffffff, { roughness: 0.1, metalness: 0.15, glow: 0.3, paint: (c, x, y, z) => void c.lerp(rose, smooth(0, 0.6, x + noise(x * 2, y * 2, z * 2) * 0.3) * 0.7).lerp(mint, smooth(0, 0.6, y - x * 0.4) * 0.6) });
     }),
   );
   const glow = glowSprite(0xffe6f4, 3.6, 0.5);
@@ -410,7 +418,7 @@ export function ventChimney(height: number, seed: number): THREE.Mesh {
     const hot = new THREE.Color(0xff7a1c);
     const rust = new THREE.Color(0xb5532e);
     m.sculpt(shape, 0x3a3048, {
-      cell: 0.075, min: [-2, -0.3, -1.9], max: [2, height + 0.35, 1.9], finish: 'stone', glow: 0.9,
+      cell: 0.1, min: [-2, -0.3, -1.9], max: [2, height + 0.35, 1.9], finish: 'stone', glow: 0.9,
       paint: (c, x, y, z) => {
         // Glow is per part, so the cooled rock is painted dark enough not to show it.
         c.lerp(rust, 0.55 * smooth(0.1, 0.5, fbm(x * 1.3, y * 1.3 + seed, z * 1.3)));
@@ -437,7 +445,7 @@ export function rockArch(span: number, clear: number, seed: number): THREE.Mesh 
     const shape = displace(blend(0.2, ...legs, ellipsoid([-half, 0, 0], [0.95, 0.75, 0.95]), ellipsoid([half, 0, 0.1], [0.9, 0.9, 0.9])), (x, y, z) => fbm(x * 1.4 + seed * 5, y * 2.2, z * 1.4) * 0.16);
     const [crust, algae] = [new THREE.Color(0xd8457f), new THREE.Color(0x2aa58f)];
     m.sculpt(shape, 0x6f6694, {
-      cell: 0.085, min: [-half - 1.3, -0.3, -1.3], max: [half + 1.3, clear + 1.4, 1.4], finish: 'stone',
+      cell: 0.115, min: [-half - 1.3, -0.3, -1.3], max: [half + 1.3, clear + 1.4, 1.4], finish: 'stone',
       paint: (c, x, y, z) => {
         const p = fbm(x * 1.8, y * 1.8 + seed, z * 1.8);
         c.multiplyScalar(0.65 + 0.4 * smooth(0, 2, y));

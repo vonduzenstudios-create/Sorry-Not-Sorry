@@ -16,7 +16,7 @@ import type { Space } from './types';
 
 const HAZE = 0x0b4f86;
 const [HALF_X, NORTH, SOUTH] = [47, -35, 33];
-const CELL = 0.29;
+const CELL = 0.36;
 
 // ------------------------------------------------------------------ ground
 
@@ -63,7 +63,7 @@ function seabed(): THREE.Mesh {
     const wall = Math.max(steep, smooth(30, 35, Math.abs(x)), smooth(-20, -23.5, z)) * smooth(1.5, 2.2, d);
     if (wall > 0) {
       const p = fbm(x * 0.7, y * 0.7, z * 0.7);
-      const stone = rock.clone().lerp(crust, 0.8 * smooth(0.08, 0.32, p)).lerp(algae, 0.75 * smooth(0.08, 0.32, -p));
+      const stone = rock.clone().lerp(crust, 0.3 * smooth(0.05, 0.4, p)).lerp(algae, 0.3 * smooth(0.05, 0.4, -p));
       c.lerp(stone.multiplyScalar(0.8 + noise(x * 2, y * 2, z * 2) * 0.2), wall);
     }
     // Crushed-shell trail with a damp edge.
@@ -165,19 +165,20 @@ class Gardener {
     return spacing === 0 || this.taken.every(([cx, cz, cr]) => (cx - x) ** 2 + (cz - z) ** 2 > ((cr + r) * spacing) ** 2);
   }
 
-  rock(x: number, z: number, s: number, color = 0xffffff): boolean {
+  /** Beds a rock in the ground, or into a cliff face at height `on`. */
+  private rock(x: number, z: number, s: number, on?: number): boolean {
     const shape = Math.floor(this.rand() * ROCKS.length);
     const spec = PLANTS[`rock${shape as 0 | 1 | 2 | 3}`];
-    const y = Math.min(groundAt(x, z), groundAt(x, z + s * 0.6), groundAt(x, z - s * 0.4)) - 0.12 * s;
-    if (!this.free(x, z, s * 0.95, 0) || this.rocks.some((r) => (r.x - x) ** 2 + (r.z - z) ** 2 < ((r.s + s) * 0.75) ** 2)) return false;
+    const y = on ?? Math.min(groundAt(x, z), groundAt(x, z + s * 0.6), groundAt(x, z - s * 0.4)) - 0.12 * s;
+    if (!this.free(x, z, s * 0.95, 0) || this.rocks.some((r) => (r.x - x) ** 2 + (r.z - z) ** 2 + (r.y - y) ** 2 < ((r.s + s) * (on === undefined ? 0.75 : 0.52)) ** 2)) return false;
     if (headroom(x, z, y, s) < spec.height * s) return false;
     const ry = this.rand() * Math.PI * 2;
     this.rocks.push({ x, y, z, s, ry, shape });
-    this.planter.add(`rock${shape as 0 | 1 | 2 | 3}`, { x, y, z, s, ry, color });
+    this.planter.add(`rock${shape as 0 | 1 | 2 | 3}`, { x, y, z, s, ry });
     return true;
   }
 
-  plant(kind: PlantKind, x: number, z: number, s: number, color: number, spacing = 0.72): boolean {
+  private plant(kind: PlantKind, x: number, z: number, s: number, color: number, spacing = 0.72): boolean {
     const spec = PLANTS[kind];
     if (!this.free(x, z, spec.radius * s * 0.8, spacing)) return false;
     const seat = this.seat(x, z);
@@ -195,10 +196,15 @@ class Gardener {
     const pick = <T>(a: readonly T[]) => a[Math.floor(r() * a.length)];
     const zone = (x: number, z: number): keyof typeof PALETTE => (z < shelfEdge(x) ? 'shelf' : z < deepEdge(x) ? 'terrace' : 'deep');
 
-    // Rock first: two staggered courses up each cliff, the rim, then islands on the flats.
-    for (const [edge, drop] of [[shelfEdge, 0.9], [deepEdge, 1]] as const) {
-      for (let x = -33; x < 33; x += 1.15) {
-        this.rock(x + r() * 0.5, edge(x) + drop * (0.4 + r() * 0.5), 1 + r() * 0.75);
+    // Rock first: staggered courses up each cliff, the rim, then islands on the flats.
+    for (const edge of [shelfEdge, deepEdge]) {
+      for (let x = -33; x < 33; x += 1.25) {
+        // Boulders bedded into the face at three heights.
+        const [low, high] = edge === shelfEdge ? [TERRACE, SHELF] : [DEEP, TERRACE];
+        for (const [k, out] of [[0.12, 0.95], [0.42, 0.35], [0.72, -0.15]]) {
+          const jx = x + (k === 0.42 ? 0.6 : 0) + (r() - 0.5) * 0.5;
+          this.rock(jx, edge(jx) + out + (r() - 0.5) * 0.4, 0.95 + r() * 0.55, low + (high - low) * k - 0.7);
+        }
         this.rock(x + r() * 0.6, edge(x) + 1.7 + r() * 0.8, 0.6 + r() * 0.6);
         this.rock(x + r() * 0.6, edge(x) - 0.5 - r() * 0.5, 0.45 + r() * 0.45);
       }
@@ -211,7 +217,7 @@ class Gardener {
     for (let i = 0; i < 260; i++) this.rock((r() * 2 - 1) * 31, -19 + r() * 40, 0.4 + r() * r() * 1.3);
 
     // Corals crowd where the rocks are and thin out over open sand.
-    for (let i = 0; i < 2600 && this.taken.length < 430; i++) {
+    for (let i = 0; i < 2600 && this.taken.length < 360; i++) {
       const near = i % 3 !== 0;
       let x = (r() * 2 - 1) * 32;
       let z = -22 + r() * 43;
@@ -225,7 +231,7 @@ class Gardener {
       const area = zone(x, z);
       // Neighbors share a color family, so each garden has its own look.
       const colors = PALETTE[area];
-      const family = Math.floor((noise(x * 0.12 + 20, z * 0.12) * 0.5 + 0.5) * colors.length + r() * 2.2);
+      const family = Math.floor((noise(x * 0.12 + 20, z * 0.12) * 0.5 + 0.5) * colors.length + r() * 1.6);
       this.plant(pick(GROWS[area]), x, z, 0.55 + r() * r() * 0.95 + smooth(26, 36, Math.abs(x)) * 0.6, colors[family % colors.length]);
     }
 
@@ -259,7 +265,7 @@ class Gardener {
       ['starfish', 46, [0xff5a2f, 0xffb52e, 0xe0398c, 0x7a4df0]],
       ['scallop', 40, [0xffb7a0, 0xfff0d8, 0xe88fc0]],
       ['whelk', 34, [0xffd9a8, 0xf0a070, 0xd8c4f0]],
-      ['urchin', 30, [0xffffff, 0xff8fb0, 0xa0c0ff]],
+      ['urchin', 16, [0xffffff, 0xff8fb0, 0xa0c0ff]],
     ];
     for (const [kind, n, colors] of bits) for (let i = 0, tries = 0; i < n && tries < n * 12; tries++) if (this.plant(kind, (r() * 2 - 1) * 28, -18 + r() * 37, 0.8 + r() * 0.6, pick(colors), 0.5)) i++;
   }
@@ -335,10 +341,13 @@ export class ReefLife {
   private bubbleData: Bubble[] = [];
   private plumes: { s: THREE.Sprite; x: number; y: number; z: number; off: number }[] = [];
   private rays: THREE.ShaderMaterial;
+  private sun: THREE.DirectionalLight | undefined;
   private wet = false;
   private last = 0;
 
   constructor(private readonly scene: THREE.Scene) {
+    scene.traverse((o) => o instanceof THREE.DirectionalLight && (this.sun = o));
+    this.survey(true);
     const rand = seeded(99);
     const add = <T extends THREE.Object3D>(o: T, x = 0, y = 0, z = 0, ry = 0, s = 1): T => {
       o.position.set(x, y, z);
@@ -405,6 +414,14 @@ export class ReefLife {
     }
     this.rays = sunRays(scene);
     marineSnow(scene);
+  }
+
+  /** Spreads sharp shadows over the play area, or thinner ones over the whole board for wide shots. */
+  survey(wide: boolean): void {
+    if (!this.sun) return;
+    const r = wide ? 28 : 17;
+    Object.assign(this.sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: -30, far: 70 });
+    this.sun.shadow.camera.updateProjectionMatrix();
   }
 
   update(t: number): void {
@@ -584,9 +601,6 @@ export function buildReef(scene: THREE.Scene, spaces: Space[]): ReefLife {
     } else if (o instanceof THREE.DirectionalLight) {
       o.color.set(0xfff3dc);
       o.intensity = 2.9;
-      // Cover the terraces above and below the focus as well.
-      Object.assign(o.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: -30, far: 70 });
-      o.shadow.camera.updateProjectionMatrix();
     }
   });
   scene.fog = new THREE.Fog(HAZE, 26, 125);
@@ -604,7 +618,7 @@ export function buildReef(scene: THREE.Scene, spaces: Space[]): ReefLife {
     scene.add(o);
   };
   put(coralCastle(), CASTLE.x, CASTLE.z, 0, CASTLE.size, 0.1, DEEP);
-  for (const c of COTTAGES) put(c.make(), c.x, c.z, c.ry, 1.12);
+  for (const c of COTTAGES) put(c.make(), c.x, c.z, c.ry, 1.12, -0.12);
   for (const [x, z, h, seed] of VENTS) put(ventChimney(h, seed), x, z, seed);
   for (const [x, z, ry] of LAMPS) put(lampPost(), x, z, ry, 1.1);
   put(reefSign(), -9, -3.6, 0.12, 0.92);

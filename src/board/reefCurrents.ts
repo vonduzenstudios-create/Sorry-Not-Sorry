@@ -61,8 +61,8 @@ const WHIRL_FRAG = /* glsl */ `
     float a = atan(p.y, p.x);
     float arms = pow(0.5 + 0.5 * sin(a * 4.0 + r * 7.0 - spin), 3.0);
     // Leaves the tile's emblem readable.
-    float ring = smoothstep(0.56, 0.68, r) * smoothstep(1.0, 0.76, r);
-    gl_FragColor = vec4(color * (0.7 + arms * 1.2), ring * (0.18 + arms * 0.8) * strength);
+    float ring = smoothstep(0.5, 0.6, r) * smoothstep(1.0, 0.72, r);
+    gl_FragColor = vec4(color * (0.9 + arms * 1.3), ring * (0.35 + arms * 0.65) * strength);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -76,7 +76,7 @@ const FLAT_VERT = /* glsl */ `
   }
 `;
 
-const HOT = new THREE.Color(0xffc21f);
+const HOT = new THREE.Color(0xff9d0a);
 const CALM = new THREE.Color(0x4fd8ff);
 const ARROWS = 6;
 const BUBBLES = 26;

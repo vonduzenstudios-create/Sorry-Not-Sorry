@@ -160,7 +160,7 @@ export function headroom(x: number, z: number, y: number, width: number): number
     const dz = z - sz;
     if (dz <= 0 || dz > 14 || Math.abs(sx - x) > width + 1.1) continue;
     // Sight line from the camera to the tile's near edge, plus a little of the player on it.
-    room = Math.min(room, sy + Math.max(0, dz - 0.7) * 1.14 + 0.25 - y);
+    room = Math.min(room, sy + Math.max(0, dz - 0.9 - width * 0.4) * 1.14 - y);
   }
   return Math.max(0, room);
 }

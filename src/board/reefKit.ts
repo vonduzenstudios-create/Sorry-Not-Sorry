@@ -136,9 +136,11 @@ ${kind === 'sand' ? 'varying float vRipple;' : ''}
 float causticLight() {
   // Slide down the sun's slant so the web wraps over things standing up.
   vec2 p = vReefPos.xz - vReefPos.y * vec2(0.571, 0.429);
-  float a = texture2D(causticMap, p * 0.074 + reefTime * vec2(0.011, 0.007)).r;
-  float b = texture2D(causticMap, p.yx * 0.061 + 0.4 - reefTime * vec2(0.008, 0.012)).r;
-  return min(a, b) * 2.0 + a * b * 1.4;
+  // The web itself bends as it drifts, which keeps it alive without a second pattern showing.
+  vec2 bend = vec2(sin(p.y * 0.9 + reefTime * 0.9) + sin(p.y * 0.37 - reefTime * 0.5), cos(p.x * 0.8 - reefTime * 0.8) + sin(p.x * 0.41 + reefTime * 0.6)) * 0.016;
+  float a = texture2D(causticMap, p * 0.094 + bend + reefTime * vec2(0.011, 0.007)).r;
+  float b = texture2D(causticMap, p.yx * 0.057 - bend + 0.4 - reefTime * vec2(0.008, 0.012)).r;
+  return smoothstep(0.16, 0.62, a) * (0.35 + 0.9 * smoothstep(0.05, 0.4, b)) * 1.1;
 }
 `,
   );
@@ -165,8 +167,12 @@ float causticLight() {
     /* glsl */ `
   {
     float web = causticLight();
-    reflectedLight.directDiffuse *= 0.74 + web * vec3(1.15, 1.45, 1.4);
-    reflectedLight.directSpecular *= 0.6 + web;
+    // Little of it reaches the deep, where lamps and glowing things take over.
+    float sunk = smoothstep(-0.5, -6.0, vReefPos.y);
+    vec3 sea = mix(vec3(1.0), vec3(0.42, 0.6, 0.86), sunk);
+    reflectedLight.directDiffuse *= (0.58 + web * vec3(1.9, 2.15, 2.0) * (1.0 - 0.5 * sunk)) * sea;
+    reflectedLight.indirectDiffuse *= mix(vec3(1.0), vec3(0.72, 0.82, 1.05), sunk);
+    reflectedLight.directSpecular *= (0.6 + web) * sea;
   }`,
   );
   // The reef fades to open sea past its rim.
@@ -296,8 +302,11 @@ export const smooth = (a: number, b: number, x: number) => {
   return k * k * (3 - 2 * k);
 };
 
-/** Pushes a field's surface out by a function of position, at any depth. */
-export const displace = (s: Sdf, amount: Sdf): Sdf => (x, y, z) => s(x, y, z) - amount(x, y, z);
+/** Pushes a field's surface out by up to about 0.3, by a function of position. */
+export const displace = (s: Sdf, amount: Sdf): Sdf => (x, y, z) => {
+  const d = s(x, y, z);
+  return Math.abs(d) > 0.8 ? d : d - amount(x, y, z);
+};
 
 // ------------------------------------------------------------------ geometry
 
@@ -379,4 +388,4 @@ export function aim(n: THREE.Vector3, axis: V3 = [0, 0, 1]): V3 {
 }
 
 /** Cheap round bead for bumps used by the hundred. */
-export const bead = () => new THREE.IcosahedronGeometry(1, 1);
+export const bead = (detail = 1) => new THREE.IcosahedronGeometry(1, detail);

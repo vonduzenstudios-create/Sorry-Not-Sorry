@@ -8,10 +8,10 @@ import { bead, fbm, noise, ReefMaterial, reefMesh, revolve, sheet, smooth, tube 
 
 const INK = 0x141022;
 
-function eyes(m: Model, at: V3, r: number, iris = INK): void {
-  m.pair(new THREE.SphereGeometry(r, 20, 14), 0xffffff, { at, scale: [0.6, 1, 1], roughness: 0.1 });
-  m.pair(new THREE.SphereGeometry(r * 0.66, 18, 12), iris, { at: [at[0] + r * 0.32, at[1], at[2] + r * 0.12], scale: [0.55, 1, 1], roughness: 0.08 });
-  m.pair(new THREE.SphereGeometry(r * 0.2, 10, 8), 0xffffff, { at: [at[0] + r * 0.66, at[1] + r * 0.28, at[2] + r * 0.3], glow: 0.6 });
+function eyes(m: Model, at: V3, r: number, detail = 3): void {
+  m.pair(bead(detail), 0xffffff, { at, scale: [0.6 * r, r, r], roughness: 0.1 });
+  m.pair(bead(detail), INK, { at: [at[0] + r * 0.32, at[1], at[2] + r * 0.12], scale: [0.36 * r, 0.66 * r, 0.66 * r], roughness: 0.08 });
+  m.pair(bead(0), 0xffffff, { at: [at[0] + r * 0.66, at[1] + r * 0.28, at[2] + r * 0.3], scale: r * 0.2, glow: 0.6 });
 }
 
 // ------------------------------------------------------------------ fish
@@ -40,7 +40,7 @@ export function fishGeometry(look: FishLook): THREE.BufferGeometry {
   // Outline from tail root (k = 0) to nose (k = 1).
   const tall = (k: number) => 0.16 + 0.84 * Math.sin(Math.min(1, k * 1.04) ** 1.15 * Math.PI * 0.98) ** 0.75 * (k > 0.97 ? 0.5 : 1);
   m.add(
-    sheet(16, 18, (u, v) => {
+    sheet(12, 14, (u, v) => {
       const a = u * Math.PI * 2;
       const e = v === 0 || v === 1 ? 0.02 : 1;
       return [Math.cos(a) * W * tall(v) * e * (0.4 + 0.6 * smooth(0, 0.5, v)), Math.sin(a) * H * tall(v) * e, (v * 2 - 1) * L];
@@ -58,7 +58,7 @@ export function fishGeometry(look: FishLook): THREE.BufferGeometry {
     const s = new THREE.Shape();
     s.moveTo(...pts[0]);
     s.splineThru(pts.slice(1).map((p) => new THREE.Vector2(...p)));
-    const g = new THREE.ExtrudeGeometry(s, { depth: 0.012, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.006, bevelSegments: 1, curveSegments: 5 });
+    const g = new THREE.ExtrudeGeometry(s, { depth: 0.014, bevelEnabled: false, curveSegments: 3 });
     // Drawn as (z, y).
     g.rotateY(-Math.PI / 2);
     m.add(g, look.fins, { at: [x + 0.006, 0, 0], rot: [0, 0, tilt], roughness: 0.35, glow: 0.12 });
@@ -67,7 +67,7 @@ export function fishGeometry(look: FishLook): THREE.BufferGeometry {
   fin([[L * 0.45, H * 0.72], [L * 0.05, H * 1.4], [-L * 0.65, H * 1.15], [-L * 0.55, H * 0.55]]);
   fin([[L * 0.1, -H * 0.8], [-L * 0.25, -H * 1.3], [-L * 0.65, -H * 1.05], [-L * 0.5, -H * 0.55]]);
   for (const s of [-1, 1]) fin([[L * 0.3, -H * 0.1], [-L * 0.05, H * 0.08], [-L * 0.2, -H * 0.3], [L * 0.2, -H * 0.3]], s * W * 1.02, s * 0.5);
-  eyes(m, [W * 0.62, H * 0.16, L * 0.62], H * 0.17);
+  eyes(m, [W * 0.62, H * 0.16, L * 0.62], H * 0.19, 1);
   return m.geometry();
 }
 
@@ -84,7 +84,7 @@ export function jellyfish(color: number, seed: number): Jelly {
   const bell = reefMesh(
     new Model()
       .add(
-        revolve(72, 26, (t, v) => {
+        revolve(60, 18, (t, v) => {
           const inside = v > 0.62;
           const k = inside ? 1 - (v - 0.62) / 0.38 : v / 0.62;
           const p = k * Math.PI * 0.56;
@@ -230,7 +230,7 @@ class Arm {
     const pale = new THREE.Color(under);
     // Built straight along +y; the belly side (+z) carries the suckers.
     const geo = new Model()
-      .add(sheet(ARM_SIDES, ARM_RINGS, (u, v) => [Math.sin(u * Math.PI * 2), v, Math.cos(u * Math.PI * 2)], true, true), color, {
+      .add(sheet(ARM_SIDES, ARM_RINGS, (u, v) => [Math.sin(u * Math.PI * 2), v, Math.cos(u * Math.PI * 2)], true), color, {
         roughness: 0.32,
         paint: (c, _x, y, z) => {
           c.lerp(pale, smooth(0.25, 0.75, z) * (0.65 + 0.35 * Math.sin(y * 70)));
@@ -296,12 +296,15 @@ export function octopus(): Octopus {
     paint: (c, x, y, z) => void c.lerp(spot, 0.8 * smooth(0.35, 0.55, noise(x * 4.2, y * 4.2 + 3, z * 4.2)) * smooth(0.7, 1.2, y)).lerp(belly, 0.5 * smooth(0.75, 0.45, y)),
   });
   for (const s of [-1, 1]) {
-    m.add(new THREE.SphereGeometry(0.13, 24, 16), 0xfff6d8, { at: [s * 0.235, 0.94, 0.42], roughness: 0.08 });
-    m.add(new THREE.SphereGeometry(0.1, 20, 14), INK, { at: [s * 0.235, 0.935, 0.49], scale: [1, 0.8, 0.6], roughness: 0.06 });
-    m.add(new THREE.SphereGeometry(0.028, 10, 8), 0xffffff, { at: [s * 0.235 + 0.04, 0.985, 0.545], glow: 0.8 });
+    m.add(new THREE.SphereGeometry(0.13, 24, 16), 0xfff6d8, { at: [s * 0.24, 0.96, 0.44], scale: 1.15, roughness: 0.08 });
+    m.add(new THREE.SphereGeometry(0.1, 20, 14), INK, { at: [s * 0.24, 0.97, 0.565], scale: [1, 0.85, 0.6], roughness: 0.06 });
+    m.add(new THREE.SphereGeometry(0.028, 10, 8), 0xffffff, { at: [s * 0.24 + 0.04, 1.02, 0.635], glow: 0.8 });
     m.add(new THREE.SphereGeometry(0.07, 14, 10), 0xff8f8f, { at: [s * 0.36, 0.74, 0.35], scale: [1, 0.6, 0.4], rot: [0, s * 0.7, 0] });
   }
   const head = reefMesh(m.geometry());
+  // Tipped back to look up at whoever is watching.
+  head.rotation.order = 'YXZ';
+  head.rotation.x = -0.4;
   group.add(head);
   const arms = Array.from({ length: 8 }, (_, i) => {
     const arm = new Arm((i / 8) * Math.PI * 2 + 0.39, color, 0xffd9b0);
