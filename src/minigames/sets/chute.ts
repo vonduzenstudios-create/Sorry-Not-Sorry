@@ -357,7 +357,7 @@ export function buildValley(scene: THREE.Scene, camera: THREE.Camera, track: Tra
   }
 
   // Crowds at the start, the big bends and the finish, behind padded fences.
-  const crowds: Crowd[] = [];
+  const crowds: { crowd: Crowd; from: number; to: number }[] = [];
   const fences: Spot[] = [];
   for (const [from, to, side] of [[4, 22, 1], [4, 22, -1], [48, 64, -1], [96, 116, 1], [150, 168, -1], [222, 240, 1], [300, 316, -1], [finish - 24, finish + 16, 1], [finish - 24, finish + 16, -1]]) {
     const fans: Spot[] = [];
@@ -366,14 +366,14 @@ export function buildValley(scene: THREE.Scene, camera: THREE.Camera, track: Tra
       fans.push({ ...b, s: 1.2 + hash(s * 7) * 0.25 });
     }
     for (let s = from; s < to; s += 2) fences.push({ ...beside(s + 1, side * (edge + 2.9), 0.1), tint: Math.round(s / 2) % 2 ? 0xffffff : side > 0 ? 0xff9a4a : 0x5aa8ff });
-    crowds.push(new Crowd(fans, true, true));
+    crowds.push({ crowd: new Crowd(fans, true, true), from, to });
   }
   const fence = cachedModel('chute-fence', () => {
     const m = new Model().add(new THREE.BoxGeometry(1.94, 0.62, 0.14), 0xffffff, { at: [0, 0.6, 0], finish: 'fabric' });
     for (const x of [-0.95, 0.95]) m.add(new THREE.CylinderGeometry(0.05, 0.05, 1.1, 10), 0xffffff, { at: [x, 0.5, -0.04] });
     return m;
   });
-  scene.add(...crowds.map((c) => c.group), scatter(fence, fences));
+  scene.add(...crowds.map((c) => c.crowd.group), scatter(fence, fences));
 
   for (const [s, color, end] of [[20, BLUE, false], [finish, RED, true]] as const) {
     const a = arch(edge, color, end);
@@ -453,7 +453,11 @@ export function buildValley(scene: THREE.Scene, camera: THREE.Camera, track: Tra
     sky,
     sun,
     update(t, at) {
-      for (const c of crowds) c.update(t, at > finish - 45 || at < 12 ? 0.7 : 0.45);
+      for (const { crowd, from, to } of crowds) {
+        // Specks further off than this, so not worth drawing. The trailing sled holds the camera back.
+        crowd.group.visible = from < at + 80 && to > at - 90;
+        if (crowd.group.visible) crowd.update(t, at > finish - 45 || at < 12 ? 0.7 : 0.45);
+      }
       for (const c of cars) {
         const k = (t * 0.02 + c.off) % 1;
         c.m.position.lerpVectors(c.a, c.b, k);
