@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { hoopTheme } from '../audio/songs/minigameThemes';
-import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { css } from '../render/palette';
 import { scorePanel } from './common';
+import { buildRooftop, hoopBall, hoopNet, hoopStand, meterCase } from './sets/rooftop';
+import { Sparks, type Crowd } from './sets/stagecraft';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const HOOP_X = 4.2;
@@ -50,41 +50,22 @@ class HoopTroop extends Minigame {
   private shooters = new Map<MinigamePlayer, Shooter>();
   private nets: THREE.Mesh[] = [];
   private board!: HTMLDivElement;
+  private crowd!: Crowd;
+  /** How excited the stands are; jumps with every basket. */
+  private hype = 0.2;
+  private sparks = new Sparks(200);
 
   protected setup(): void {
-    arenaBasics(this.scene, [0xffc8a8, 0xfff0e0], 0xe8a878, -0.05);
-    const court = toonMesh(new THREE.BoxGeometry(16, 0.3, 11), 0xe8b880, { outline: 0.05 });
-    court.position.set(0, -0.15, -1);
-    this.scene.add(court);
-    const center = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 11), new THREE.MeshBasicMaterial({ color: Palette.cream }));
-    center.rotation.x = -Math.PI / 2;
-    center.position.set(0, 0.01, -1);
-    this.scene.add(center);
-    // Bleachers behind.
-    for (let i = 0; i < 3; i++) {
-      const step = toonMesh(new THREE.BoxGeometry(18, 0.6, 1), [Palette.sky, Palette.lavender, Palette.rose][i], { outline: 0.03 });
-      step.position.set(0, 0.3 + i * 0.6, -8 - i);
-      this.scene.add(step);
-    }
-
     this.teamColors = [0, 1].map((t) => this.players.find((p) => p.team === t)!.character.def.colors.accent);
+    this.crowd = buildRooftop(this.scene, this.teamColors);
+    this.scene.add(this.sparks);
     for (const team of [0, 1]) {
       const hx = team === 0 ? -HOOP_X : HOOP_X;
-      const pole = toonMesh(new THREE.CylinderGeometry(0.1, 0.1, RIM_Y + 0.8, 10), Palette.ink, { outline: false });
-      pole.position.set(hx, (RIM_Y + 0.8) / 2, HOOP_Z - 1.1);
-      const board = toonMesh(new THREE.BoxGeometry(2, 1.3, 0.1), Palette.cream, { outline: 0.03 });
-      board.position.set(hx, RIM_Y + 0.5, HOOP_Z - 0.75);
-      const square = toonMesh(new THREE.BoxGeometry(0.8, 0.6, 0.02), this.teamColors[team], { outline: false });
-      square.position.set(hx, RIM_Y + 0.4, HOOP_Z - 0.69);
-      const rim = toonMesh(new THREE.TorusGeometry(0.45, 0.05, 8, 24), Palette.coral, { outline: 0.01 });
-      rim.rotation.x = Math.PI / 2;
-      rim.position.set(hx, RIM_Y, HOOP_Z);
-      const net = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.45, 0.3, 0.6, 12, 2, true),
-        new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.8 }),
-      );
-      net.position.set(hx, RIM_Y - 0.3, HOOP_Z);
-      this.scene.add(pole, board, square, rim, net);
+      const stand = hoopStand(this.teamColors[team], RIM_Y);
+      stand.position.set(hx, 0, HOOP_Z);
+      const net = hoopNet();
+      net.position.set(hx, RIM_Y - 0.06, HOOP_Z);
+      this.scene.add(stand, net);
       this.nets.push(net);
 
       this.players
@@ -94,13 +75,15 @@ class HoopTroop extends Minigame {
           p.character.position.set(x, 0, 1);
           p.character.rotation.y = Math.PI;
           const meter = new THREE.Group();
-          const back = toonMesh(new THREE.BoxGeometry(0.22, METER_H, 0.08), Palette.cream, { outline: 0.02 });
-          const zone = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1, 0.1), new THREE.MeshBasicMaterial({ color: Palette.green }));
-          const marker = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.06, 0.12), new THREE.MeshBasicMaterial({ color: Palette.ink }));
+          const back = meterCase(METER_H, this.teamColors[team]);
+          const zone = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1, 0.1), new THREE.MeshBasicMaterial({ color: 0x2fe07a }));
+          zone.position.z = 0.032;
+          const marker = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.07, 0.16), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+          marker.position.z = 0.04;
           meter.add(back, zone, marker);
           meter.position.set(x + (i === 0 ? -0.75 : 0.75), 1.4, 1);
           this.scene.add(meter);
-          const ball = toonMesh(new THREE.SphereGeometry(0.22, 16, 12), 0xff9a4a, { outline: 0.02 });
+          const ball = hoopBall(0.22);
           this.scene.add(ball);
           const s: Shooter = { ball, marker, zone, aim: 0, speed: 0.9 + this.game.rng.next() * 0.15, streak: 0, shot: null, rest: 0, cpuAt: 0 };
           this.shooters.set(p, s);
@@ -167,6 +150,8 @@ class HoopTroop extends Minigame {
               s.speed += 0.1;
               p.character.setExpression('happy');
               this.nets[p.team].scale.y = 1.4;
+              this.hype = 1;
+              this.sparks.burst(sh.to, { count: 26, colors: [this.teamColors[p.team], 0xffe08a, 0xffffff], speed: 3, up: 1.5, life: 0.8, size: 0.07, gravity: 7, glow: 1.6 });
               this.game.audio.play('coin');
               this.renderScore();
             } else {
@@ -200,6 +185,11 @@ class HoopTroop extends Minigame {
 
   animate(dt: number): void {
     super.animate(dt);
+    this.hype += (0.2 - this.hype) * Math.min(1, dt * 1.2);
+    this.crowd.tick(this.t, this.hype);
+    this.sparks.tick(dt);
+    // Backspin on every ball in the air.
+    for (const s of this.shooters.values()) if (s.shot) s.ball.rotation.x += dt * 9;
     for (const n of this.nets) n.scale.y += (1 - n.scale.y) * Math.min(1, dt * 6);
   }
 

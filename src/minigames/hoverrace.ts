@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import type { Song } from '../audio/sequencer';
-import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { css } from '../render/palette';
 import { face, scorePanel, stick } from './common';
+import { boostPad, buildLagoon, hoverboard, SEA_Y, type Lagoon } from './sets/hoverlagoon';
+import { Sparks } from './sets/stagecraft';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const SAMPLES = 220;
@@ -111,11 +111,13 @@ class HoverRace extends Minigame {
   private tan: THREE.Vector3[] = [];
   private riders = new Map<MinigamePlayer, Rider>();
   private pads: THREE.Mesh[] = [];
+  private lagoon!: Lagoon;
+  private sparks = new Sparks(360);
+  private exhaust = 0;
   private board!: HTMLDivElement;
   private lastHud = '';
 
   protected setup(): void {
-    arenaBasics(this.scene, [0x7fb0ff, 0xffd6ec], 0x6fc4ea, -3);
     const curve = new THREE.CatmullRomCurve3(
       COURSE.map(([x, z]) => new THREE.Vector3(x, 0, z)),
       true,
@@ -123,7 +125,9 @@ class HoverRace extends Minigame {
     );
     this.pts = curve.getSpacedPoints(SAMPLES).slice(0, SAMPLES);
     this.tan = this.pts.map((_, i) => this.pts[wrap(i + 1)].clone().sub(this.pts[wrap(i - 1)]).normalize());
-    this.buildTrack();
+    this.lagoon = buildLagoon(this.scene, this.pts, this.tan, HALF_W);
+    this.scene.add(this.sparks);
+    this.buildPads();
 
     // Everyone side by side just behind the start line.
     const n = this.players.length;
@@ -154,109 +158,27 @@ class HoverRace extends Minigame {
     return new THREE.Vector3(t.z, 0, -t.x);
   }
 
-  private buildTrack(): void {
-    // Road surface: a ribbon along the centerline.
-    const pos: number[] = [];
-    const idx: number[] = [];
-    for (let i = 0; i < SAMPLES; i++) {
-      const p = this.pts[i];
-      const s = this.side(i);
-      pos.push(p.x + s.x * HALF_W, 0, p.z + s.z * HALF_W, p.x - s.x * HALF_W, 0, p.z - s.z * HALF_W);
-      const a = i * 2;
-      const b = wrap(i + 1) * 2;
-      idx.push(a, b, a + 1, a + 1, b, b + 1);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setIndex(idx);
-    geo.computeVertexNormals();
-    const road = toonMesh(geo, Palette.lavender, { outline: false });
-    (road.material as THREE.Material).side = THREE.DoubleSide;
-    this.scene.add(road);
-
-    // Underside so the track reads as a floating slab.
-    const under = road.clone();
-    under.material = new THREE.MeshBasicMaterial({ color: 0x8d78d8, side: THREE.DoubleSide });
-    under.position.y = -0.35;
-    this.scene.add(under);
-
-    // Striped curbs on both edges.
-    const curbGeo = new THREE.BoxGeometry(0.32, 0.22, 0.5);
-    const curbs = new THREE.InstancedMesh(curbGeo, new THREE.MeshStandardMaterial(), SAMPLES * 2);
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const up = new THREE.Vector3(0, 1, 0);
-    const white = new THREE.Color(Palette.cream);
-    const pink = new THREE.Color(Palette.coral);
-    for (let i = 0; i < SAMPLES; i++) {
-      q.setFromAxisAngle(up, Math.atan2(this.tan[i].x, this.tan[i].z));
-      for (const k of [1, -1]) {
-        const at = this.pts[i].clone().addScaledVector(this.side(i), k * (HALF_W + 0.1)).setY(0.08);
-        const n = i * 2 + (k > 0 ? 0 : 1);
-        curbs.setMatrixAt(n, m.compose(at, q, new THREE.Vector3(1, 1, 1)));
-        curbs.setColorAt(n, Math.floor(i / 3) % 2 ? white : pink);
-      }
-    }
-    curbs.castShadow = true;
-    this.scene.add(curbs);
-
-    // Checkered start line.
-    const s0 = this.side(0);
-    for (let k = 0; k < 8; k++) {
-      for (let r = 0; r < 2; r++) {
-        const sq = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.45), new THREE.MeshBasicMaterial({ color: (k + r) % 2 ? Palette.ink : Palette.cream }));
-        sq.rotation.set(-Math.PI / 2, 0, Math.atan2(this.tan[0].x, this.tan[0].z));
-        sq.position.copy(this.pts[0]).addScaledVector(s0, -HALF_W + 0.29 + k * 0.575).addScaledVector(this.tan[0], (r - 0.5) * 0.45).setY(0.02);
-        this.scene.add(sq);
-      }
-    }
-    // Gate posts over the start line.
-    for (const k of [1, -1]) {
-      const post = toonMesh(new THREE.CylinderGeometry(0.18, 0.18, 2.6, 10), Palette.cream, { outline: 0.03 });
-      post.position.copy(this.pts[0]).addScaledVector(s0, k * (HALF_W + 0.4)).setY(1.3);
-      this.scene.add(post);
-    }
-    const banner = toonMesh(new THREE.BoxGeometry(HALF_W * 2 + 1, 0.5, 0.12), Palette.yellow, { outline: 0.03 });
-    banner.position.copy(this.pts[0]).setY(2.6);
-    banner.rotation.y = Math.atan2(s0.x, s0.z) + Math.PI / 2;
-    this.scene.add(banner);
-
-    // Boost pads: glowing chevron strips.
+  private buildPads(): void {
     for (const i of PADS) {
-      const pad = toonMesh(new THREE.BoxGeometry(HALF_W * 1.3, 0.06, 1.4), Palette.butter, { outline: false, emissive: 0x806010 });
-      pad.position.copy(this.pts[i]).setY(0.04);
+      const { base, lights } = boostPad(HALF_W * 1.3);
+      const pad = new THREE.Group();
+      pad.add(base, lights);
+      pad.position.copy(this.pts[i]).setY(0.02);
       pad.rotation.y = Math.atan2(this.tan[i].x, this.tan[i].z);
-      for (const z of [-0.35, 0.25]) {
-        const chev = new THREE.Mesh(new THREE.ConeGeometry(0.55, 0.45, 3), new THREE.MeshBasicMaterial({ color: Palette.coral }));
-        chev.rotation.x = Math.PI / 2;
-        chev.scale.set(1.6, 1, 0.25);
-        chev.position.set(0, 0.06, z);
-        pad.add(chev);
-      }
       this.scene.add(pad);
-      this.pads.push(pad);
-    }
-
-    // Floating buoys in the sea for scenery.
-    for (let k = 0; k < 10; k++) {
-      const a = (k / 10) * Math.PI * 2;
-      const buoy = toonMesh(new THREE.SphereGeometry(0.5, 14, 10), k % 2 ? Palette.coral : Palette.cream, { outline: 0.03 });
-      buoy.position.set(Math.cos(a) * 23, -2.7, Math.sin(a) * 14);
-      this.scene.add(buoy);
+      this.pads.push(lights);
     }
   }
 
   private makeBoard(color: number): THREE.Group {
     const g = new THREE.Group();
-    const deck = toonMesh(new THREE.CapsuleGeometry(0.3, 0.8, 6, 12), color, { outline: 0.03 });
-    deck.rotation.x = Math.PI / 2;
-    deck.scale.set(1, 1, 0.35);
-    deck.position.y = 0.4;
-    const glow = new THREE.Mesh(new THREE.CircleGeometry(0.5, 16), new THREE.MeshBasicMaterial({ color: 0x9ff4ff, transparent: true, opacity: 0.6 }));
+    g.add(hoverboard(color));
+    // Pool of light the board rides on.
+    const glow = new THREE.Mesh(new THREE.CircleGeometry(0.5, 28), new THREE.MeshBasicMaterial({ color: new THREE.Color(0x58e8ff).multiplyScalar(1.4), transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false }));
     glow.rotation.x = -Math.PI / 2;
-    glow.scale.set(0.8, 1.4, 1);
-    glow.position.y = 0.03;
-    g.add(deck, glow);
+    glow.scale.set(0.9, 1.7, 1);
+    glow.position.y = 0.05;
+    g.add(glow);
     return g;
   }
 
@@ -314,7 +236,9 @@ class HoverRace extends Minigame {
       if (r.out > 0) {
         r.out -= dt;
         r.vel.y -= 20 * dt;
+        const was = c.position.y;
         c.position.addScaledVector(r.vel, dt);
+        if (was > SEA_Y && c.position.y <= SEA_Y) this.sparks.burst(c.position.clone().setY(SEA_Y), { count: 70, colors: [0xffffff, 0xbff4ff, 0x58d0e8], speed: 4, up: 7, life: 1, size: 0.17, gravity: 15 });
         r.board.position.copy(c.position).setY(c.position.y - RIDE_Y);
         if (r.out <= 0) this.respawn(p, r);
         continue;
@@ -467,8 +391,25 @@ class HoverRace extends Minigame {
       r.board.position.y = bob;
       p.character.position.y = RIDE_Y + bob;
     }
-    const pulse = 0.5 + 0.5 * Math.sin(this.t * 8);
-    for (const pad of this.pads) (pad.material as THREE.MeshStandardMaterial).emissive.setRGB(0.5 * pulse, 0.38 * pulse, 0.05);
+    this.lagoon.tick(this.t);
+    this.sparks.tick(dt);
+    // Thruster trails for anyone on turbo or a boost.
+    this.exhaust += dt;
+    if (this.exhaust > 0.03) {
+      this.exhaust = 0;
+      for (const p of this.players) {
+        const r = this.riders.get(p)!;
+        const speed = r.vel.length();
+        if (r.out > 0 || speed < 2) continue;
+        const at = p.character.position.clone().addScaledVector(r.vel, -0.6 / speed).setY(0.35);
+        const fast = r.boost > 0 || speed > MAX;
+        this.sparks.burst(at, { count: fast ? 3 : 1, colors: fast ? [0xffb03a, 0xff6a2a, 0xffe08a] : [0x7af6ff], speed: 0.7, up: 0.3, life: fast ? 0.5 : 0.3, size: fast ? 0.12 : 0.07, gravity: 0, glow: 2 });
+      }
+    }
+    this.pads.forEach((pad, i) => {
+      const pulse = 0.5 + 0.5 * Math.sin(this.t * 8 + i);
+      (pad.material as THREE.MeshBasicMaterial).color.setRGB(2.2 + pulse * 1.6, 0.42 + pulse * 0.5, 0.05);
+    });
   }
 
   protected standing(p: MinigamePlayer): number | number[] {
