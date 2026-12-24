@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import { bridgeTheme } from '../audio/songs/ghostBridgeThemes';
-import { Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
 import { face, moveAnim, scorePanel, separate } from './common';
+import { brazier, bridgePlank, buildGorge, burnCursor } from './sets/gorge';
+import { Bits, flame } from './scenic';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const COLS = 3;
@@ -34,6 +33,8 @@ type Phase = 'ok' | 'burn' | 'gone';
 
 interface Plank {
   mesh: THREE.Mesh;
+  /** Flame on top, made the first time it burns. */
+  fire: THREE.Mesh | null;
   phase: Phase;
   t: number;
   x: number;
@@ -65,11 +66,12 @@ class BridgeBurn extends Minigame {
   readonly timeLimit = 25;
   private planks: Plank[][] = [];
   private aim = new THREE.Vector3(0, 0, rowZ(4));
-  private cursor!: THREE.Mesh;
+  private cursor!: THREE.Group;
   private cool = 0;
   private made = 0;
   private cpuErr = new THREE.Vector3();
-  private flames: THREE.Mesh[] = [];
+  private scenery!: (t: number, dt: number) => void;
+  private embers!: Bits;
   private board!: HTMLDivElement;
 
   private get solo(): MinigamePlayer {
@@ -81,66 +83,27 @@ class BridgeBurn extends Minigame {
   }
 
   protected setup(): void {
-    arenaBasics(this.scene, [0x6a5ac8, 0xffb488], 0xd8442a, -16);
-    // Canyon walls on either end, lava glow far below.
-    for (const [z, len] of [
-      [START_Z + 2, 7],
-      [BRIDGE_END_Z - 3.2, 6.4],
-    ] as const) {
-      const cliff = toonMesh(new THREE.BoxGeometry(12, 16, len), 0xd8946a, { outline: 0.05 });
-      cliff.position.set(0, -8, z);
-      const top = toonMesh(new THREE.BoxGeometry(12.2, 0.4, len + 0.2), 0xe8b880, { outline: 0.04 });
-      top.position.set(0, -0.2, z);
-      this.scene.add(cliff, top);
-    }
-    for (let i = 0; i < 6; i++) {
-      const rock = toonMesh(new THREE.DodecahedronGeometry(1.2 + (i % 3) * 0.5, 0), 0xc07a52, { outline: 0.04 });
-      rock.position.set(-9 + (i % 2) * 2, -6 - i * 1.3, 8 - i * 3.3);
-      this.scene.add(rock);
-    }
-    const glow = new THREE.PointLight(0xff7030, 30, 30, 1.2);
-    glow.position.set(0, -10, 0);
-    this.scene.add(glow);
+    this.scenery = buildGorge(this.scene, { start: START_Z, end: BRIDGE_END_Z, cutter: CUTTER, goal: GOAL_Z, half: (COLS * COL_W) / 2, row0: ROW0_Z });
+    this.embers = new Bits(this.scene, 160, { glow: 3.5, gravity: -3 });
 
     for (let r = 0; r < ROWS; r++) {
       const row: Plank[] = [];
       for (let c = 0; c < COLS; c++) {
-        const mesh = toonMesh(new THREE.BoxGeometry(COL_W - 0.08, 0.2, ROW_D - 0.14), (r + c) % 2 ? 0xb07a4a : 0xc08a56, { outline: 0.02 });
+        const mesh = bridgePlank(COL_W - 0.06, ROW_D - 0.08, r * 5 + c * 3);
         mesh.position.set(colX(c), -0.1, rowZ(r));
         this.scene.add(mesh);
-        row.push({ mesh, phase: 'ok', t: 0, x: colX(c), z: rowZ(r) });
+        row.push({ mesh, fire: null, phase: 'ok', t: 0, x: colX(c), z: rowZ(r) });
       }
       this.planks.push(row);
     }
-    // Rope rails and posts.
-    const railZ = (ROW0_Z + BRIDGE_END_Z) / 2;
-    const railLen = ROW0_Z - BRIDGE_END_Z + 1.6;
-    for (const x of [-(COLS * COL_W) / 2 - 0.15, (COLS * COL_W) / 2 + 0.15]) {
-      const rail = toonMesh(new THREE.CylinderGeometry(0.05, 0.05, railLen, 6), 0xe8d0a0, { outline: false });
-      rail.rotation.x = Math.PI / 2;
-      rail.position.set(x, 0.75, railZ);
-      this.scene.add(rail);
-      for (let i = 0; i <= 6; i++) {
-        const post = toonMesh(new THREE.CylinderGeometry(0.08, 0.08, 1, 6), 0x7a4a2a, { outline: 0.02 });
-        post.position.set(x, 0.3, ROW0_Z + 0.8 - (i / 6) * railLen);
-        this.scene.add(post);
-      }
-    }
-    const goal = new THREE.Mesh(new THREE.PlaneGeometry(COLS * COL_W + 1, 0.4), new THREE.MeshBasicMaterial({ color: Palette.green }));
-    goal.rotation.x = -Math.PI / 2;
-    goal.position.set(0, 0.02, GOAL_Z);
-    this.scene.add(goal);
 
     const solo = this.solo;
     solo.character.position.copy(CUTTER);
     solo.character.rotation.y = 0;
     // A brazier the cutter lights planks from.
-    const brazier = toonMesh(new THREE.CylinderGeometry(0.45, 0.3, 0.7, 12), 0x5a4a5a, { outline: 0.03 });
-    brazier.position.set(1.3, 0.35, CUTTER.z);
-    const fire = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.8, 10), new THREE.MeshBasicMaterial({ color: 0xffa030 }));
-    fire.position.set(1.3, 1.05, CUTTER.z);
-    this.flames.push(fire);
-    this.scene.add(brazier, fire);
+    const bowl = brazier();
+    bowl.position.set(1.3, 0, CUTTER.z);
+    this.scene.add(bowl);
 
     this.runners.forEach((p, i) => {
       p.data.vy = 0;
@@ -149,9 +112,7 @@ class BridgeBurn extends Minigame {
       p.data.fallT = -1;
       this.respawn(p, i);
     });
-    this.cursor = new THREE.Mesh(new THREE.RingGeometry(0.48, 0.6, 4, 1), new THREE.MeshBasicMaterial({ color: solo.character.def.colors.accent }));
-    this.cursor.rotation.set(-Math.PI / 2, 0, Math.PI / 4);
-    this.cursor.scale.set(1.3, 1, 1);
+    this.cursor = burnCursor(COL_W, ROW_D, solo.character.def.colors.accent);
     this.scene.add(this.cursor);
 
     this.camera.position.set(19.5, 14, -0.2);
@@ -184,6 +145,7 @@ class BridgeBurn extends Minigame {
   private cut(pl: Plank): void {
     pl.phase = 'burn';
     pl.t = 0;
+    this.embers.burst(new THREE.Vector3(pl.x, 0.2, pl.z), [0xff7a20, 0xffc040, 0xfff0a0], 14, { speed: 2.5, up: 3, life: 0.7, size: 0.07, spread: 0.4 });
     this.solo.character.pose = 'jump';
     this.game.audio.play('pop');
   }
@@ -360,6 +322,14 @@ class BridgeBurn extends Minigame {
       for (const pl of row) {
         const m = pl.mesh;
         const mat = m.material as THREE.MeshStandardMaterial;
+        if (pl.phase !== 'ok' && !pl.fire) {
+          pl.fire = flame(0.95);
+          m.add(pl.fire);
+        }
+        if (pl.fire) {
+          pl.fire.visible = pl.phase === 'burn' || (pl.phase === 'gone' && pl.t < 1.2);
+          pl.fire.scale.setScalar(pl.phase === 'burn' ? 0.35 + (pl.t / BURN) * 0.75 : 1);
+        }
         if (pl.phase === 'ok') {
           m.visible = true;
           m.position.y += (-0.1 - m.position.y) * Math.min(1, dt * 8);
@@ -384,8 +354,9 @@ class BridgeBurn extends Minigame {
         }
       }
     }
-    for (const f of this.flames) f.scale.set(1 + Math.sin(this.t * 17) * 0.1, 1 + Math.sin(this.t * 11) * 0.2, 1);
-    this.cursor.rotation.z = Math.PI / 4 + Math.sin(this.t * 4) * 0.1;
+    this.cursor.scale.setScalar(1 + Math.sin(this.t * 7) * 0.05);
+    this.scenery(this.t, dt);
+    this.embers.update(dt);
   }
 
   protected standing(p: MinigamePlayer): number | number[] {
