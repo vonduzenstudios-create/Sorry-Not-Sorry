@@ -1,617 +1,503 @@
 import * as THREE from 'three';
-import { Palette } from '../render/palette';
-import { toon, toonMesh } from '../render/toon';
-import { glowSprite, textTexture } from './decor';
-import { box, cyl, live, put } from './westernProps';
+import { Model, type PartOptions } from '../render/model';
+import { ball, blend, carve, ellipsoid, limb, lock, sculpt, taper, type Sdf } from '../render/sculpt';
+import { glowSprite, seeded, textTexture, type Bird } from './decor';
+import { bx } from './manorHouse';
+import { clock, cut, fuse, jitter, kitMesh, mothShape, once, Scraps, slates, Tone, tube, turned, V } from './manorKit';
 
 /*
- * Props for Hollow Hill Manor. Everything is built at the origin facing +z;
- * static parts get baked by the board, and anything that moves is marked
- * `live` and handed back through userData so the board can animate it.
+ * Things out in the grounds of Hollow Hill Manor, and the residents: ghosts,
+ * bats and a cat. Everything is built at the origin facing +z.
  */
 
-export const WALL = 0xbfaee6;
-export const WALL_DARK = 0xa592d4;
-export const TRIM = 0xfff6e6;
-export const ROOF = 0x6a5596;
-export const ROOF_DARK = 0x56457e;
-export const STONE = 0xc9c3dc;
-export const STONE_DARK = 0xa59fbe;
-export const IRON = 0x4a3f66;
-export const HEDGE = 0x74c39e;
-export const HEDGE_DARK = 0x5eae8a;
-export const BARK = 0x7d6a8e;
-export const PUMPKIN = 0xffa65c;
-export const WINDOW = 0xffe39a;
-export const WINDOW_GLOW = 0x806010;
-export const GHOST = 0xf8f6ff;
-export const WISP = 0x9ff5d6;
+const IRON: PartOptions = { finish: 'metal', roughness: 0.45 };
+const GOLD: PartOptions = { metalness: 0.7, roughness: 0.25, glow: 0.12 };
+const STONE: PartOptions = { finish: 'stone' };
 
-/** Hip roof: a four-sided cone squashed to a w x d footprint. */
-export function hipRoof(w: number, d: number, h: number, color: number, outline: number | false = 0.03): THREE.Mesh {
-  // Turned 45 degrees the cone's base is a square with side sqrt(2); turn the
-  // geometry itself so the scale below stretches along the walls.
-  const geo = new THREE.ConeGeometry(1, 1, 4).rotateY(Math.PI / 4);
-  const m = toonMesh(geo, color, { outline });
-  m.scale.set(w / Math.SQRT2, h, d / Math.SQRT2);
-  return m;
+/** Moss gathers on whatever faces the sky. */
+const mossy = (amount = 0.7) => {
+  const moss = new THREE.Color(Tone.moss);
+  return (c: THREE.Color, x: number, y: number, z: number) => void c.lerp(moss, amount * Math.max(0, Math.sin(x * 7 + z * 5 + y * 3) * 0.5 + 0.2));
+};
+
+// ------------------------------------------------------------------ pumpkins
+
+function pumpkinForm(ribs: number, squash: number): Sdf {
+  return (x, y, z) => {
+    const a = Math.atan2(z, x);
+    const r = Math.hypot(x, z);
+    const groove = 0.045 * Math.abs(Math.sin((a * ribs) / 2)) ** 0.6;
+    const dip = 0.16 * Math.exp(-((r / 0.13) ** 2));
+    return (Math.hypot(x, (y - 0.42 * squash) / squash, z) - 0.46 - groove + dip * (y > 0 ? 1 : 0.3)) * 0.75;
+  };
 }
 
-/** Triangular prism (a gable or pediment): w wide, h tall, d deep, apex up. */
-export function prism(w: number, h: number, d: number, color: number, outline: number | false = 0.03): THREE.Mesh {
-  const shape = new THREE.Shape([new THREE.Vector2(-w / 2, 0), new THREE.Vector2(w / 2, 0), new THREE.Vector2(0, h)]);
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false });
-  geo.translate(0, 0, -d / 2);
-  return toonMesh(geo, color, { outline });
-}
-
-/** Steep pointed spire for towers and turrets. */
-function spire(r: number, h: number, color: number, seg = 8): THREE.Mesh {
-  return toonMesh(new THREE.ConeGeometry(r, h, seg), color, { outline: 0.03 });
-}
-
-/** Glowing window with a cream frame and a cross bar. Faces +z. */
-function windowPane(w: number, h: number, flicker?: THREE.Mesh[]): THREE.Group {
-  const g = new THREE.Group();
-  put(g, box(w + 0.2, h + 0.2, 0.08, TRIM, 0.012), 0, 0, 0);
-  const glass = put(g, toonMesh(new THREE.BoxGeometry(w, h, 0.1), WINDOW, { emissive: WINDOW_GLOW, outline: false }), 0, 0, 0.02);
-  if (flicker) {
-    // A shared material per board so a whole set of windows flickers together.
-    live(glass);
-    flicker.push(glass);
-  }
-  put(g, box(0.06, h, 0.06, TRIM, false), 0, 0, 0.08);
-  put(g, box(w, 0.06, 0.06, TRIM, false), 0, h * 0.1, 0.08);
-  return g;
-}
-
-/** Round attic window that glows mint. */
-function roundWindow(r: number): THREE.Group {
-  const g = new THREE.Group();
-  const frame = put(g, cyl(r + 0.1, r + 0.1, 0.08, TRIM, 16, 0.012), 0, 0, 0);
-  frame.rotation.x = Math.PI / 2;
-  const glass = put(g, toonMesh(new THREE.CylinderGeometry(r, r, 0.1, 16), WISP, { emissive: 0x206650, outline: false }), 0, 0, 0.02);
-  glass.rotation.x = Math.PI / 2;
-  return g;
-}
-
-/**
- * The manor: a three-storey house with a turret, a tall tower, a wrap of
- * porch and two smoking chimneys. Front faces +z. userData: vane, flicker
- * (window meshes), smokeAt (chimney tops), lantern.
- */
-export function manor(): THREE.Group {
-  const g = new THREE.Group();
-  const flicker: THREE.Mesh[] = [];
-  // Stone plinth.
-  put(g, box(11, 0.7, 7.6, STONE_DARK, 0.03), 0, 0.35, 0);
-  // Main block, two floors, and a narrower third floor under the roof.
-  put(g, box(9.6, 4.6, 6.4, WALL, 0.04), 0, 3, 0);
-  put(g, box(9.9, 0.25, 6.7, TRIM, 0.02), 0, 3.05, 0);
-  put(g, box(9.9, 0.3, 6.7, TRIM, 0.02), 0, 5.35, 0);
-  put(g, hipRoof(10.6, 7.4, 3.6, ROOF), 0, 7.3, 0);
-  // Front gable over the door.
-  put(g, prism(3.8, 2.3, 1.6, ROOF_DARK), 0, 5.45, 2.5);
-  put(g, prism(3.1, 1.85, 0.1, WALL_DARK, false), 0, 5.5, 3.32);
-  put(g, roundWindow(0.4), 0, 6.1, 3.38);
-  // Windows across the two main floors.
-  for (const y of [1.9, 4.2]) {
-    for (const x of [-3.6, -1.8, 1.8, 3.6]) {
-      put(g, windowPane(0.8, 1.2, (x + y) % 2 === 0 ? flicker : undefined), x, y, 3.22);
-      // Lilac shutters.
-      for (const s of [-1, 1]) put(g, box(0.3, 1.3, 0.06, ROOF, 0.01), x + s * 0.62, y, 3.24);
+/** Ribbed pumpkin; carved ones are hollow with a candle inside. `face` 0 = whole. */
+export function pumpkinGeo(face: 0 | 1 | 2, color: number = Tone.pumpkin): THREE.BufferGeometry {
+  return once(`manor:pumpkin:${face}:${color}`, () => {
+    const m = new Model();
+    const squash = face === 2 ? 1.02 : 0.84;
+    const whole = pumpkinForm(9, squash);
+    let form = whole;
+    if (face) {
+      const y0 = 0.42 * squash;
+      const tri = (cx: number, cy: number, w: number, h: number, up: number): Sdf => (x, y) => {
+        const q = ((y - cy) * up) / h + 0.5;
+        return Math.max(Math.abs(x - cx) - w * (1 - q), Math.abs(y - cy) - h / 2) * 0.8;
+      };
+      const grin: Sdf = (x, y) => {
+        const line = y0 - 0.17 + x * x * 1.1;
+        const teeth = 0.03 * Math.sign(Math.sin(x * 26));
+        return Math.max(Math.abs(x) - 0.3, Math.abs(y - line) - 0.065 - teeth * 0.6);
+      };
+      const front = (s: Sdf): Sdf => (x, y, z) => Math.max(s(x, y, z), 0.12 - z);
+      form = carve(0.02, whole, (x, y, z) => whole(x, y, z) + 0.1, front(tri(-0.17, y0 + 0.1, 0.11, 0.17, face === 1 ? 1 : -1)), front(tri(0.17, y0 + 0.1, 0.11, 0.17, 1)), front(tri(0, y0 - 0.01, 0.05, 0.08, 1)), front(grin));
+      m.add(new THREE.SphereGeometry(0.34, 18, 12), 0xffb02e, { at: [0, y0, 0], scale: [1, squash, 1], glow: 5 });
     }
-  }
-  // Side windows.
-  for (const z of [-1.6, 1.6]) {
-    for (const s of [-1, 1]) {
-      const w = put(g, windowPane(0.8, 1.2), s * 4.82, 4.2, z);
-      w.rotation.y = (s * Math.PI) / 2;
+    const deep = new THREE.Color(color).multiplyScalar(0.62);
+    m.sculpt(form, color, { cell: face ? 0.045 : 0.07, min: [-0.6, -0.1, -0.6], max: [0.6, 1.05, 0.6], roughness: 0.38, paint: (c, x, _y, z) => void c.lerp(deep, 0.55 * (1 - Math.abs(Math.sin((Math.atan2(z, x) * 9) / 2)) ** 0.5)) });
+    m.add(tube([[0, 0.68 * squash, 0], [0.02, 0.86 * squash, 0], [0.12, 0.98 * squash, 0.03]], 0.05, 8, 6), 0x5d7a35, { finish: 'wood' });
+    return m.geometry();
+  });
+}
+
+/** Leafy trailing vine. */
+export function vineGeo(seed: number): THREE.BufferGeometry {
+  return once(`manor:vine:${seed}`, () => {
+    const r = seeded(seed + 40);
+    const s = new Scraps('foliage', { roughness: 0.9 });
+    const pts = Array.from({ length: 6 }, (_, i): [number, number, number] => [i * 0.5 - 1.25, 0.06 + (i % 2) * 0.05, Math.sin(i * 1.9 + seed) * 0.4]);
+    const m = new Model().add(tube(pts, 0.03, 24, 5), 0x567a35);
+    const curve = new THREE.CatmullRomCurve3(pts.map((p) => V(...p)));
+    for (let i = 0; i < 26; i++) s.leaf(curve.getPoint(r()).add(V((r() - 0.5) * 0.4, 0.1 + r() * 0.14, (r() - 0.5) * 0.4)), V(0, 1, 0), 0.34 + r() * 0.16, jitter(0x4b7a34, r, 0.25), r);
+    return fuse(m, s);
+  });
+}
+
+// ------------------------------------------------------------------ graveyard
+
+/** Six kinds of grave marker, each chipped and leaning into its own mound. */
+export function graveGeo(kind: number): THREE.BufferGeometry {
+  return once(`manor:grave:${kind}`, () => {
+    const m = new Model();
+    const c = [0x9a94a8, 0x8a8a92, 0xa89c94][kind % 3];
+    const o: PartOptions = { ...STONE, paint: mossy() };
+    const mound: Sdf = (x, y, z) => (Math.hypot(x / 0.55, y / 0.24, (z - 0.85) / 0.95) - 1) * 0.22;
+    m.sculpt(mound, 0x5a4232, { cell: 0.09, min: [-0.7, -0.05, -0.2], max: [0.7, 0.35, 1.95], finish: 'earth', paint: mossy(0.9) });
+    m.add(bx(1.0, 0.16, 0.42), c, { ...o, at: [0, 0.1, 0] });
+    const slab = (shape: THREE.Shape, d = 0.2) => cut(shape, d, 0.025);
+    const s = new THREE.Shape();
+    if (kind % 6 === 0) {
+      s.moveTo(-0.38, 0); s.lineTo(0.38, 0); s.lineTo(0.38, 0.75); s.absarc(0, 0.75, 0.38, 0, Math.PI, false);
+      m.add(slab(s), c, { ...o, at: [0, 0.15, 0] }).add(cut(mothShape(0.2), 0.03), 0x5a5468, { at: [0, 0.98, 0.12] });
+      for (const y of [0.42, 0.55, 0.68]) m.add(bx(0.4, 0.035, 0.02), 0x5a5468, { at: [0, y, 0.125] });
+    } else if (kind % 6 === 1) {
+      m.add(turned([[0, 0], [0.24, 0], [0.2, 0.2], [0.13, 0.3], [0.11, 1.0], [0.2, 1.1], [0.22, 1.35], [0.12, 1.45], [0.1, 1.55], [0, 1.62]], 14), c, { ...o, at: [0, 0.16, 0] });
+    } else if (kind % 6 === 2) {
+      m.add(new THREE.CylinderGeometry(0.13, 0.27, 1.5, 4), c, { ...o, at: [0, 0.9, 0], rot: [0, Math.PI / 4, 0] }).add(new THREE.ConeGeometry(0.19, 0.24, 4), c, { ...o, at: [0, 1.76, 0], rot: [0, Math.PI / 4, 0] });
+    } else if (kind % 6 === 3) {
+      // Snapped clean across, the top half resting against the stump.
+      s.moveTo(-0.42, 0); s.lineTo(0.42, 0); s.lineTo(0.42, 0.3); s.lineTo(0.1, 0.5); s.lineTo(-0.12, 0.38); s.lineTo(-0.42, 0.62);
+      m.add(slab(s), c, { ...o, at: [0, 0.15, 0] }).add(bx(0.8, 0.55, 0.18), c, { ...o, at: [0.2, 0.32, 0.42], rot: [-1.0, 0.2, 0.15] });
+    } else if (kind % 6 === 4) {
+      // Hooded watcher holding a light.
+      m.sculpt(blend(0.1, limb([0, 0.1, 0], [0, 0.95, 0], 0.34, 0.2), ball(0, 1.18, 0.02, 0.2), limb([-0.18, 0.85, 0], [-0.05, 0.72, 0.27], 0.09, 0.07), limb([0.18, 0.85, 0], [0.05, 0.72, 0.27], 0.09, 0.07)), c, { ...o, cell: 0.05, min: [-0.45, 0, -0.42], max: [0.45, 1.5, 0.45], at: [0, 0.14, 0] });
+      m.add(new THREE.SphereGeometry(0.13, 14, 10), 0x2a2436, { at: [0, 1.31, 0.12], scale: [1, 1.15, 0.7] }).add(new THREE.SphereGeometry(0.1, 14, 10), Tone.wisp, { at: [0, 0.94, 0.33], glow: 2.6 });
+    } else {
+      s.moveTo(-0.36, 0); s.lineTo(0.36, 0); s.lineTo(0.42, 0.9); s.quadraticCurveTo(0.2, 0.85, 0, 1.15); s.quadraticCurveTo(-0.2, 0.85, -0.42, 0.9);
+      m.add(slab(s), c, { ...o, at: [0, 0.15, 0], rot: [-0.08, 0, 0] });
+      for (const y of [0.4, 0.54, 0.68]) m.add(bx(0.42, 0.035, 0.02), 0x5a5468, { at: [0, y, 0.12] });
     }
-  }
-  // Dormers on the roof.
-  for (const x of [-3, 3]) {
-    put(g, box(1.3, 1.2, 1.2, WALL_DARK, 0.02), x, 6.2, 2.4);
-    put(g, hipRoof(1.6, 1.5, 0.9, ROOF_DARK, 0.02), x, 7.25, 2.4);
-    put(g, windowPane(0.6, 0.7, flicker), x, 6.15, 3.02);
-  }
-  // Chimneys.
-  const smokeAt: THREE.Vector3[] = [];
-  for (const [x, z] of [
-    [-3.4, -1.6],
-    [2.6, -2.2],
-  ]) {
-    put(g, box(0.8, 3, 0.8, STONE_DARK, 0.025), x, 7.8, z);
-    put(g, box(1, 0.25, 1, STONE, 0.02), x, 9.35, z);
-    smokeAt.push(new THREE.Vector3(x, 9.5, z));
-  }
-
-  // Front porch with columns, a little roof and steps.
-  put(g, box(6, 0.4, 2.2, TRIM, 0.02), 0, 0.85, 4.2);
-  for (let i = 0; i < 3; i++) put(g, box(2.2 - i * 0.0, 0.22, 0.45, STONE, 0.015), 0, 0.11 + i * 0.22, 5.85 - i * 0.4);
-  for (const x of [-2.7, -1, 1, 2.7]) put(g, cyl(0.14, 0.17, 2.6, TRIM, 10, 0.015), x, 2.3, 5.1);
-  put(g, box(6.4, 0.25, 2.6, TRIM, 0.02), 0, 3.7, 4.3);
-  put(g, hipRoof(6.6, 2.8, 0.7, ROOF_DARK, 0.02), 0, 4.15, 4.3);
-  // Rail between the columns.
-  for (const s of [-1, 1]) {
-    put(g, box(1.5, 0.08, 0.08, TRIM, 0.01), s * 1.85, 1.75, 5.1);
-    for (let i = 0; i < 5; i++) put(g, box(0.05, 0.6, 0.05, TRIM, false), s * (1.25 + i * 0.3), 1.4, 5.1);
-  }
-  // Door: tall, rose coloured, with a brass knocker and a fanlight.
-  put(g, box(1.5, 2.4, 0.2, 0x9b6a8e, 0.02), 0, 2.25, 3.24);
-  put(g, box(0.06, 2.3, 0.05, 0x7d5274, false), 0, 2.25, 3.36);
-  const fan = put(g, toonMesh(new THREE.CylinderGeometry(0.75, 0.75, 0.12, 16, 1, false, -Math.PI / 2, Math.PI), WINDOW, { emissive: WINDOW_GLOW, outline: 0.012 }), 0, 3.45, 3.24);
-  fan.rotation.x = Math.PI / 2;
-  put(g, toonMesh(new THREE.TorusGeometry(0.14, 0.035, 6, 12), Palette.yellow, { outline: false }), 0.4, 2.2, 3.4);
-  // Porch lantern.
-  const lantern = live(glowSprite(0xffd27a, 1.6, 0.85));
-  put(g, lantern, 1.2, 3.2, 3.6);
-  put(g, toonMesh(new THREE.BoxGeometry(0.22, 0.32, 0.22), Palette.butter, { emissive: 0x665500, outline: 0.012 }), 1.2, 3.2, 3.5);
-
-  // Round turret on the west corner.
-  put(g, cyl(1.3, 1.3, 6.4, WALL_DARK, 16, 0.035), -5, 3.9, 3);
-  put(g, cyl(1.45, 1.45, 0.25, TRIM, 16, 0.015), -5, 5.3, 3);
-  put(g, spire(1.7, 3.4, ROOF), -5, 8.8, 3);
-  for (const y of [2.2, 4.4]) put(g, windowPane(0.55, 0.9, y > 3 ? flicker : undefined), -5, y, 4.3);
-
-  // Square tower at the back east corner, with a bat-wing weathervane.
-  put(g, box(2.8, 7, 2.8, WALL, 0.04), 3.9, 4.2, -1.6);
-  put(g, box(3.1, 0.3, 3.1, TRIM, 0.02), 3.9, 7.7, -1.6);
-  put(g, hipRoof(3.6, 3.6, 3, ROOF), 3.9, 9.35, -1.6);
-  put(g, roundWindow(0.45), 3.9, 6.6, -0.17);
-  put(g, cyl(0.04, 0.04, 1, IRON, 5, false), 3.9, 11.2, -1.6);
-  const vane = live(new THREE.Group());
-  put(g, vane, 3.9, 11.5, -1.6);
-  // A little bat silhouette on the vane, plus an arrow.
-  put(vane, box(1.3, 0.06, 0.06, IRON, false), 0, 0, 0);
-  const tip = put(vane, toonMesh(new THREE.ConeGeometry(0.12, 0.3, 4), IRON, { outline: false }), 0.75, 0, 0);
-  tip.rotation.z = -Math.PI / 2;
-  for (const s of [-1, 1]) {
-    const wing = put(vane, toonMesh(new THREE.ConeGeometry(0.22, 0.6, 3), IRON, { outline: false }), -0.5, 0.2, s * 0.25);
-    wing.rotation.x = (s * Math.PI) / 2;
-  }
-
-  // Ivy creeping up the west wall.
-  for (let i = 0; i < 18; i++) {
-    const leaf = put(g, toonMesh(new THREE.IcosahedronGeometry(0.28, 0), HEDGE, { outline: 0.012 }), -3.1 + Math.sin(i * 1.7) * 0.9, 0.9 + i * 0.27, 3.25);
-    leaf.scale.set(1, 0.8, 0.4);
-  }
-
-  g.userData = { vane, flicker, smokeAt, lantern };
-  return g;
+    // Something someone left.
+    if (kind % 2) for (let i = 0; i < 5; i++) m.add(new THREE.SphereGeometry(0.06, 9, 7), [0xc22d4a, 0xe8d8f0, 0x8a3fae][i % 3], { at: [0.25 + Math.cos(i * 1.26) * 0.07, 0.3, 0.4 + Math.sin(i * 1.26) * 0.07] });
+    else m.add(new THREE.CylinderGeometry(0.05, 0.055, 0.16, 10), 0xfff0d2, { at: [-0.32, 0.27, 0.3], glow: 0.4 }).add(new THREE.SphereGeometry(0.045, 9, 7), 0xffc05a, { at: [-0.32, 0.41, 0.3], scale: [0.7, 1.7, 0.7], glow: 5 });
+    return m.geometry();
+  });
 }
 
-/** Straight run of hedge with a softly rounded top. */
-export function hedge(length: number, h = 1.6, w = 1): THREE.Group {
-  const g = new THREE.Group();
-  put(g, box(length, h, w, HEDGE, 0.03), 0, h / 2, 0);
-  const n = Math.max(2, Math.round(length / 0.9));
-  for (let i = 0; i < n; i++) {
-    const x = -length / 2 + ((i + 0.5) / n) * length;
-    const bump = put(g, toonMesh(new THREE.SphereGeometry(0.55, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), i % 2 ? HEDGE : HEDGE_DARK, { outline: 0.02 }), x, h, 0);
-    bump.scale.set(length / n / 1.0, 0.5, w);
-  }
-  return g;
+/** Family crypt: coursed stone, moth pediment, a door ajar on green light. */
+export function crypt(): { group: THREE.Group; door: THREE.Object3D; glow: THREE.Sprite } {
+  const group = new THREE.Group();
+  group.add(
+    kitMesh('crypt', () => {
+      const r = seeded(5150);
+      const m = new Model();
+      for (let i = 0; i < 3; i++) m.add(bx(4.4 - i * 0.3, 0.16, 3.7 - i * 0.3), jitter(Tone.stone, r), { ...STONE, at: [0, 0.08 + i * 0.16, 0.1] });
+      for (let row = 0; row < 7; row++) {
+        for (const [len, ox, oz, ry] of [[3.2, 0, -1.25, 0], [2.5, -1.6, 0, 1], [2.5, 1.6, 0, 1], [3.2, 0, 1.2, 0]]) {
+          for (let x = -len / 2, i = 0; x < len / 2 - 0.05; i++) {
+            const l = Math.min(0.5 + ((i + row) % 2) * 0.25, len / 2 - x);
+            const c = x + l / 2;
+            x += l;
+            if (oz > 1 && Math.abs(c) < 0.75 && row < 6) continue;
+            m.add(bx(Math.round(l * 20) / 20 - 0.02, 0.33, 0.34), jitter(0x9088a0, r, 0.18), { ...STONE, paint: mossy(0.5), at: [ox + (ry ? 0 : c), 0.66 + row * 0.35, oz + (ry ? c : 0)], rot: [0, ry ? Math.PI / 2 : 0, 0] });
+          }
+        }
+      }
+      m.add(bx(1.5, 2.1, 0.05), 0x2aff9a, { at: [0, 1.5, 0.98], glow: 1.3 });
+      for (const x of [-1.45, -0.85, 0.85, 1.45]) m.add(turned([[0, 0], [0.24, 0], [0.24, 0.12], [0.17, 0.2], [0.145, 2.1], [0.2, 2.2], [0.25, 2.3], [0, 2.3]], 18), 0xb8b0c0, { ...STONE, at: [x, 0.48, 1.62] });
+      m.add(bx(3.9, 0.3, 3.6), 0xa098ac, { ...STONE, at: [0, 2.95, 0.15] });
+      m.add(cut(new THREE.Shape([new THREE.Vector2(-1.95, 0), new THREE.Vector2(1.95, 0), new THREE.Vector2(0, 1.15)]), 3.3, 0.02), 0x9088a0, { ...STONE, at: [0, 3.08, 0.15] });
+      m.add(cut(mothShape(0.42), 0.08), 0x5fc0a0, { at: [0, 3.5, 1.86], glow: 0.5 });
+      const s = new Scraps('stone', { roughness: 0.5 });
+      const u = new Scraps('plain');
+      for (const f of [-1, 1]) {
+        const [e0, e1, t0, t1] = [V(f * 2.25, 2.95, 2.05), V(f * 2.25, 2.95, -1.75), V(0, 4.35, 2.05), V(0, 4.35, -1.75)];
+        slates(s, u, r, f > 0 ? [e0, e1, t0, t1] : [e1, e0, t1, t0], { size: 0.32 });
+      }
+      for (const x of [-1.9, 1.9]) m.add(turned([[0, 0], [0.16, 0], [0.07, 0.1], [0.26, 0.4], [0.2, 0.46], [0, 0.42]], 14), 0xb8b0c0, { ...STONE, at: [x, 0.5, 2.0] }).add(new THREE.SphereGeometry(0.15, 12, 9), 0x4dffc8, { at: [x, 1.05, 2.0], scale: [0.8, 1.5, 0.8], glow: 2.8 });
+      return fuse(m, s, u);
+    }),
+  );
+  const door = new THREE.Group();
+  door.position.set(-0.72, 0.5, 1.12);
+  door.add(
+    kitMesh('cryptdoor', () => {
+      const m = new Model().add(bx(1.42, 2.1, 0.12), 0x4a3a5a, { at: [0.71, 1.05, 0], finish: 'wood' });
+      for (const y of [0.4, 1.05, 1.7]) m.add(bx(1.3, 0.1, 0.16), Tone.iron, { ...IRON, at: [0.71, y, 0] });
+      return m.add(new THREE.TorusGeometry(0.1, 0.025, 7, 18), 0xffc53d, { ...GOLD, at: [1.2, 1.05, 0.1] }).geometry();
+    }),
+  );
+  const glow = glowSprite(Tone.wisp, 3, 0.4);
+  glow.position.set(0, 1.5, 1.9);
+  group.add(door, glow);
+  return { group, door, glow };
 }
 
-/** A headstone in one of a few shapes, picked by `kind`. */
-export function headstone(kind: number, tint = 0): THREE.Group {
-  const g = new THREE.Group();
-  const c = [STONE, 0xd8d3ea, 0xbdb6d4][tint % 3];
-  switch (kind % 4) {
-    case 0: {
-      put(g, box(0.75, 0.8, 0.2, c, 0.015), 0, 0.4, 0);
-      const top = put(g, cyl(0.375, 0.375, 0.2, c, 12, 0.015), 0, 0.8, 0);
-      top.rotation.x = Math.PI / 2;
-      put(g, box(0.4, 0.06, 0.03, STONE_DARK, false), 0, 0.75, 0.11);
-      put(g, box(0.06, 0.3, 0.03, STONE_DARK, false), 0, 0.75, 0.11);
-      break;
+// ------------------------------------------------------------------ ironwork
+
+/** Wrought fence along x: spears, scrolls and stone posts. */
+export const fence = (len: number, h = 1.15) =>
+  kitMesh(`fence:${len}:${h}`, () => {
+    const m = new Model();
+    for (const y of [0.22, h - 0.25]) m.add(bx(len, 0.05, 0.05), Tone.iron, { ...IRON, at: [0, y, 0] });
+    const n = Math.round(len / 0.3);
+    for (let i = 1; i < n; i++) {
+      const x = -len / 2 + (i / n) * len;
+      m.add(new THREE.CylinderGeometry(0.02, 0.02, h, 6), Tone.iron, { ...IRON, at: [x, h / 2, 0] }).add(new THREE.ConeGeometry(0.05, 0.17, 6), Tone.iron, { ...IRON, at: [x, h + 0.06, 0] });
+      if (i % 2) m.add(new THREE.TorusGeometry(0.075, 0.013, 5, 12), Tone.iron, { ...IRON, at: [x + 0.15, h - 0.12, 0] });
     }
-    case 1:
-      put(g, box(0.16, 1.3, 0.16, c, 0.015), 0, 0.65, 0);
-      put(g, box(0.7, 0.16, 0.16, c, 0.015), 0, 0.95, 0);
-      break;
-    case 2:
-      put(g, box(0.45, 0.25, 0.45, c, 0.015), 0, 0.12, 0);
-      put(g, toonMesh(new THREE.CylinderGeometry(0.08, 0.18, 1.4, 4), c, { outline: 0.015 }), 0, 0.95, 0).rotation.y = Math.PI / 4;
-      break;
-    default:
-      put(g, box(0.9, 0.55, 0.22, c, 0.015), 0, 0.28, 0);
-      put(g, box(0.7, 0.18, 0.22, c, 0.015), 0, 0.64, 0);
-  }
-  // A mossy mound in front.
-  const mound = put(g, toonMesh(new THREE.SphereGeometry(0.5, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0x8fcfae, { outline: 0.012 }), 0, 0, 0.75);
-  mound.scale.set(0.9, 0.35, 1.4);
-  return g;
-}
+    for (const x of [-len / 2, len / 2]) {
+      for (let i = 0; i < 4; i++) m.add(bx(0.44, (h + 0.2) / 4 - 0.02, 0.44), Tone.stone, { ...STONE, at: [x, ((i + 0.5) * (h + 0.2)) / 4, 0], rot: [0, (i % 2) * 0.05, 0], paint: mossy(0.5) });
+      m.add(bx(0.58, 0.1, 0.58), 0xa098ac, { ...STONE, at: [x, h + 0.24, 0] }).add(turned([[0, 0], [0.1, 0], [0.06, 0.06], [0.17, 0.2], [0.12, 0.34], [0, 0.4]], 14), 0xa098ac, { ...STONE, at: [x, h + 0.28, 0] });
+    }
+    return m.geometry();
+  });
 
-/** Stone crypt with columns, a pediment and a glowing doorway. userData.door. */
-export function crypt(): THREE.Group {
+/** The front gates, standing open under the family moth. */
+export function gates(): THREE.Group {
   const g = new THREE.Group();
-  put(g, box(3.6, 0.3, 3.2, STONE_DARK, 0.02), 0, 0.15, 0);
-  put(g, box(3, 2.6, 2.6, STONE, 0.035), 0, 1.6, -0.2);
-  for (const x of [-1.25, 1.25]) put(g, cyl(0.18, 0.2, 2.5, TRIM, 10, 0.015), x, 1.55, 1.3);
-  put(g, box(3.4, 0.3, 3.2, TRIM, 0.02), 0, 3, 0);
-  put(g, prism(3.5, 1.1, 3.2, ROOF), 0, 3.15, 0);
-  put(g, toonMesh(new THREE.SphereGeometry(0.28, 12, 8), STONE, { outline: 0.015 }), 0, 4.25, 0);
-  // Doorway glows ghostly mint; the door itself swings (live).
-  put(g, toonMesh(new THREE.BoxGeometry(1.2, 1.9, 0.05), WISP, { emissive: 0x2a8a6a, outline: false }), 0, 1.25, 1.12);
-  const hinge = live(new THREE.Group());
-  put(g, hinge, -0.6, 1.25, 1.17);
-  put(hinge, box(1.2, 1.9, 0.1, 0x7b6896, 0.015), 0.6, 0, 0);
-  put(hinge, toonMesh(new THREE.TorusGeometry(0.1, 0.03, 6, 10), Palette.yellow, { outline: false }), 0.95, 0, 0.07);
-  const plaque = put(g, new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.34), new THREE.MeshBasicMaterial({ map: textTexture('BOO-REGARD', '#fff6e6', '#6a5596', 256, 56, '900 34px system-ui, sans-serif') })), 0, 2.55, 1.12);
-  plaque.renderOrder = 1;
-  const glow = live(glowSprite(WISP, 2.6, 0.45));
-  put(g, glow, 0, 1.3, 1.5);
-  g.userData = { door: hinge, glow };
+  g.add(
+    kitMesh('gates', () => {
+      const r = seeded(808);
+      const m = new Model();
+      for (const s of [-1, 1]) {
+        for (let i = 0; i < 8; i++) m.add(bx(0.8 - (i > 6 ? -0.08 : 0), 0.31, 0.8), jitter(Tone.stone, r, 0.16), { ...STONE, at: [s * 2.1, 0.16 + i * 0.325, 0], rot: [0, (r() - 0.5) * 0.06, 0], paint: mossy(0.5) });
+        m.add(bx(1.05, 0.14, 1.05), 0xa098ac, { ...STONE, at: [s * 2.1, 2.7, 0] });
+        // Lantern on the pier.
+        m.add(new THREE.CylinderGeometry(0.2, 0.14, 0.42, 6), 0xffb350, { at: [s * 2.1, 3.06, 0], glow: 2.8 }).add(new THREE.ConeGeometry(0.32, 0.26, 6), Tone.iron, { ...IRON, at: [s * 2.1, 3.4, 0] });
+        for (let i = 0; i < 6; i++) m.add(new THREE.CylinderGeometry(0.018, 0.018, 0.46, 5), Tone.iron, { ...IRON, at: [s * 2.1 + Math.sin(i * 1.047 + 0.52) * 0.19, 3.06, Math.cos(i * 1.047 + 0.52) * 0.19] });
+        // Gate leaf, swung inward.
+        for (let i = 0; i < 6; i++) {
+          const z = -0.35 - i * 0.28;
+          const h = 1.5 + Math.sin((i / 5) * 1.57) * 0.55;
+          m.add(new THREE.CylinderGeometry(0.024, 0.024, h, 6), Tone.iron, { ...IRON, at: [s * (1.7 - i * 0.05), h / 2 + 0.08, z] }).add(new THREE.ConeGeometry(0.055, 0.18, 6), Tone.iron, { ...IRON, at: [s * (1.7 - i * 0.05), h + 0.15, z] });
+        }
+        for (const y of [0.35, 1.25]) m.add(bx(0.05, 0.06, 1.55), Tone.iron, { ...IRON, at: [s * 1.58, y, -1.05], rot: [0, s * 0.18, 0] });
+        m.add(tube([[s * 1.75, 2.7, 0], [s * 1.4, 3.3, 0], [s * 0.7, 3.65, 0], [0, 3.75, 0]], 0.05, 24, 7), Tone.iron, IRON).add(tube([[s * 1.75, 2.45, 0], [s * 1.3, 3.0, 0], [s * 0.7, 3.32, 0], [0, 3.42, 0]], 0.035, 24, 6), Tone.iron, IRON);
+      }
+      m.add(cut(mothShape(0.55), 0.07), 0xffc53d, { ...GOLD, at: [0, 4.15, 0] });
+      return m.geometry();
+    }),
+  );
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.42), new THREE.MeshBasicMaterial({ map: textTexture('HOLLOW HILL', 'rgba(0,0,0,0)', '#ffd98a', 416, 68, '700 52px Georgia, serif'), transparent: true, side: THREE.DoubleSide }));
+  sign.position.set(0, 3.12, 0.06);
+  g.add(sign);
   return g;
 }
 
-/** Wrought iron fence with spear-tip bars, `length` long along x. */
-export function ironFence(length: number, h = 1.3): THREE.Group {
-  const g = new THREE.Group();
-  for (const y of [0.25, h - 0.2]) put(g, box(length, 0.07, 0.07, IRON, false), 0, y, 0);
-  const n = Math.max(2, Math.round(length / 0.35));
-  for (let i = 0; i <= n; i++) {
-    const x = -length / 2 + (i / n) * length;
-    put(g, box(0.05, h, 0.05, IRON, false), x, h / 2, 0);
-    put(g, toonMesh(new THREE.ConeGeometry(0.06, 0.18, 4), IRON, { outline: false }), x, h + 0.08, 0);
-  }
-  // Stone posts at each end.
-  for (const x of [-length / 2, length / 2]) {
-    put(g, box(0.3, h + 0.3, 0.3, STONE, 0.015), x, (h + 0.3) / 2, 0);
-    put(g, toonMesh(new THREE.SphereGeometry(0.16, 8, 6), STONE, { outline: 0.012 }), x, h + 0.42, 0);
-  }
-  return g;
+export const lampPost = () =>
+  kitMesh('lamppost', () => {
+    const m = new Model();
+    m.add(turned([[0, 0], [0.24, 0], [0.22, 0.12], [0.1, 0.24], [0.12, 0.42], [0.055, 0.55], [0.045, 1.9], [0.09, 1.98], [0.04, 2.06], [0, 2.1]], 14), Tone.iron, IRON);
+    m.add(new THREE.CylinderGeometry(0.19, 0.12, 0.38, 6), 0xffb350, { at: [0, 2.3, 0], glow: 3 }).add(new THREE.ConeGeometry(0.29, 0.26, 6), Tone.iron, { ...IRON, at: [0, 2.6, 0] }).add(new THREE.SphereGeometry(0.05, 9, 7), 0xffc53d, { ...GOLD, at: [0, 2.76, 0] });
+    for (let i = 0; i < 6; i++) m.add(new THREE.CylinderGeometry(0.014, 0.014, 0.42, 5), Tone.iron, { ...IRON, at: [Math.sin(i * 1.047 + 0.52) * 0.18, 2.3, Math.cos(i * 1.047 + 0.52) * 0.18] });
+    return m.geometry();
+  });
+
+// ------------------------------------------------------------------ set pieces
+
+/** Scarecrow in a patched coat; the pumpkin head is separate so it can turn. */
+export function scarecrow(): { group: THREE.Group; head: THREE.Group } {
+  const group = new THREE.Group();
+  group.add(
+    kitMesh('scarecrow', () => {
+      const r = seeded(66);
+      const m = new Model();
+      m.add(new THREE.CylinderGeometry(0.07, 0.09, 2, 9), Tone.wood, { at: [0, 1, 0], finish: 'wood' }).add(new THREE.CylinderGeometry(0.05, 0.05, 2.3, 9), Tone.wood, { at: [0, 1.72, -0.04], rot: [0, 0, Math.PI / 2 + 0.06], finish: 'wood' });
+      const coat = blend(0.12, limb([0, 1.65, 0], [0, 0.85, 0], 0.27, 0.4), limb([-0.2, 1.72, 0], [-0.95, 1.7, 0.03], 0.15, 0.14), limb([0.2, 1.72, 0], [0.95, 1.66, 0.03], 0.15, 0.14));
+      m.sculpt((x, y, z) => Math.max(coat(x, y, z) - 0.02 * Math.sin(Math.atan2(z, x) * 7) * Math.max(0, 1.5 - y), 0.62 + 0.07 * Math.sin(x * 13) - y), 0x34507a, { cell: 0.055, min: [-1.2, 0.45, -0.5], max: [1.2, 2.05, 0.5], finish: 'fabric' });
+      for (const [x, y, c] of [[-0.14, 1.15, 0xc22d4a], [0.17, 0.98, 0xe0a23c], [0.05, 1.45, 0x3f9c68]]) m.add(bx(0.22, 0.22, 0.04), c, { at: [x, y, 0.33], rot: [-0.1, 0, x], finish: 'fabric' });
+      for (const s of [-1, 1]) for (let i = 0; i < 9; i++) m.add(new THREE.ConeGeometry(0.022, 0.4, 5), 0xe0b048, { at: [s * (1.12 + r() * 0.06), 1.68 + (r() - 0.5) * 0.2, 0.03 + (r() - 0.5) * 0.2], rot: [(r() - 0.5) * 0.8, 0, -s * (1.5 + (r() - 0.5) * 0.7)] });
+      m.add(new THREE.TorusGeometry(0.23, 0.08, 9, 20), 0xc22d4a, { at: [0, 1.88, 0], rot: [Math.PI / 2, 0, 0], finish: 'fabric' });
+      return m.geometry();
+    }),
+  );
+  const head = new THREE.Group();
+  head.position.y = 1.86;
+  const face = new THREE.Mesh(pumpkinGeo(1), undefined);
+  face.material = kitMesh('scarecrow', () => new THREE.BufferGeometry()).material;
+  face.castShadow = true;
+  head.add(
+    face,
+    kitMesh('crowhat', () =>
+      new Model()
+        .add(turned([[0, 0.12], [0.32, 0.1], [0.72, 0], [0.74, 0.03], [0.34, 0.16], [0.3, 0.3], [0.2, 0.62], [0.05, 1.0], [0, 1.02]], 22), 0x4a2f66, { at: [0, 0.68, 0], rot: [0.08, 0, 0.14], finish: 'fabric' })
+        .add(new THREE.TorusGeometry(0.33, 0.045, 8, 24), 0xe0a23c, { at: [-0.03, 0.88, 0], rot: [Math.PI / 2 + 0.08, 0.14, 0] })
+        .geometry(),
+    ),
+  );
+  group.add(head);
+  return { group, head };
 }
 
-/** Twisty bare tree with lilac bark, optionally with a few violet leaf puffs. */
-export function gnarledTree(seed: number, leaves = false): THREE.Group {
-  const g = new THREE.Group();
-  const r = (i: number) => Math.abs(Math.sin(seed * 91.7 + i * 12.9898) * 43758.5453) % 1;
-  // Trunk in three leaning segments.
-  let y = 0;
-  let x = 0;
-  for (let i = 0; i < 3; i++) {
-    const h = 1.2 - i * 0.15;
-    const lean = (r(i) - 0.5) * 0.5;
-    const seg = put(g, cyl(0.28 - i * 0.07, 0.36 - i * 0.07, h, BARK, 7, 0.02), x + Math.sin(lean) * h * 0.5, y + h / 2, 0);
-    seg.rotation.z = -lean;
-    x += Math.sin(lean) * h;
-    y += h * Math.cos(lean) * 0.95;
-  }
-  for (let i = 0; i < 5; i++) {
-    const arm = put(g, new THREE.Group(), x * 0.8, y - 0.6 - r(i + 10) * 1.2, 0, r(i + 20) * Math.PI * 2);
-    const len = 0.9 + r(i + 30) * 0.9;
-    put(arm, cyl(0.03, 0.09, len, BARK, 5, 0.012), 0, len / 2, 0);
-    arm.rotation.z = 0.6 + r(i + 40) * 0.6;
-    const twig = put(arm, new THREE.Group(), 0, len, 0);
-    put(twig, cyl(0.02, 0.03, 0.5, BARK, 4, false), 0, 0.25, 0);
-    twig.rotation.z = -0.9;
-    if (leaves) put(arm, toonMesh(new THREE.IcosahedronGeometry(0.55, 1), [0xc4a8ff, 0xd8b8f0, 0xb39ae8][i % 3], { outline: 0.02 }), 0, len + 0.2, 0);
-  }
-  if (leaves) put(g, toonMesh(new THREE.IcosahedronGeometry(0.9, 1), 0xc4a8ff, { outline: 0.025 }), x, y + 0.3, 0);
-  return g;
-}
+export const well = () =>
+  kitMesh('well', () => {
+    const r = seeded(303);
+    const m = new Model();
+    const [s, u] = [new Scraps('stone', { roughness: 0.45 }), new Scraps('plain')];
+    for (let row = 0; row < 3; row++) for (let i = 0; i < 14; i++) {
+      const a = ((i + row * 0.5) / 14) * Math.PI * 2;
+      m.add(bx(0.44, 0.28, 0.3), jitter(Tone.stone, r, 0.2), { ...STONE, at: [Math.sin(a) * 0.98, 0.15 + row * 0.29, Math.cos(a) * 0.98], rot: [0, a, 0], paint: mossy(0.6) });
+    }
+    m.add(new THREE.CircleGeometry(0.9, 26), 0x30e0a0, { at: [0, 0.62, 0], rot: [-Math.PI / 2, 0, 0], glow: 0.9 });
+    for (const x of [-0.95, 0.95]) m.add(bx(0.16, 1.9, 0.16), Tone.wood, { at: [x, 1.7, 0], finish: 'wood' });
+    m.add(new THREE.CylinderGeometry(0.08, 0.08, 1.9, 10), Tone.woodDark, { at: [0, 2.05, 0], rot: [0, 0, Math.PI / 2], finish: 'wood' }).add(new THREE.CylinderGeometry(0.014, 0.014, 0.7, 5), 0xe8d8b0, { at: [0.15, 1.7, 0] }).add(turned([[0, 0], [0.14, 0], [0.19, 0.28], [0.16, 0.28], [0, 0.05]], 14), Tone.wood, { at: [0.15, 1.1, 0], finish: 'wood' });
+    for (const f of [-1, 1]) {
+      const [e0, e1, t0, t1] = [V(1.35, 2.35, f * 0.95), V(-1.35, 2.35, f * 0.95), V(1.35, 3.25, 0), V(-1.35, 3.25, 0)];
+      slates(s, u, r, f > 0 ? [e1, e0, t1, t0] : [e0, e1, t0, t1], { size: 0.25 });
+    }
+    return fuse(m, s, u);
+  });
 
-let faceTex: THREE.CanvasTexture | null = null;
-function jackFace(): THREE.MeshBasicMaterial {
-  if (!faceTex) {
-    const c = document.createElement('canvas');
-    c.width = c.height = 64;
-    const g = c.getContext('2d')!;
-    g.fillStyle = '#fff3a0';
-    const tri = (pts: number[]) => {
-      g.beginPath();
-      g.moveTo(pts[0], pts[1]);
-      for (let i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]);
-      g.closePath();
-      g.fill();
+export const rowboat = () =>
+  kitMesh('rowboat', () => {
+    const m = new Model();
+    const hull: Sdf = (x, y, z) => {
+      const k = Math.min(1, Math.abs(z) / 1.35);
+      const w = 0.55 * Math.sqrt(Math.max(0.0001, 1 - k * k * k));
+      return Math.max(Math.hypot(x / Math.max(0.15, w), (y - 0.5) / 0.5) - 1, y - 0.42 - k * k * 0.16, Math.abs(z) - 1.35) * 0.42;
     };
-    tri([14, 30, 22, 16, 30, 30]);
-    tri([34, 30, 42, 16, 50, 30]);
-    // Gap-toothed grin.
-    tri([10, 38, 54, 38, 48, 50, 40, 46, 32, 52, 24, 46, 16, 50]);
-    faceTex = new THREE.CanvasTexture(c);
-    faceTex.colorSpace = THREE.SRGBColorSpace;
-  }
-  return new THREE.MeshBasicMaterial({ map: faceTex, transparent: true, depthWrite: false });
-}
+    m.sculpt(carve(0.03, hull, (x, y, z) => hull(x, y, z) + 0.055), 0x9a3a3a, { cell: 0.06, min: [-0.7, -0.05, -1.45], max: [0.7, 0.7, 1.45], finish: 'wood', grain: 'z' });
+    for (const z of [-0.6, 0.35]) m.add(bx(0.95, 0.06, 0.24), Tone.wood, { at: [0, 0.34, z], finish: 'wood', grain: 'x' });
+    for (const s of [-1, 1]) m.add(new THREE.CylinderGeometry(0.03, 0.03, 1.8, 7), Tone.wood, { at: [s * 0.85, 0.4, 0], rot: [0.2, 0, s * 1.15], finish: 'wood' }).add(bx(0.2, 0.42, 0.04), Tone.wood, { at: [s * 1.65, 0.05, 0.05], rot: [0, 0, s * 1.15], finish: 'wood' });
+    m.add(tube([[0, 0.5, 1.2], [0, 1.35, 1.25], [0, 1.5, 1.5]], 0.028, 10, 6), Tone.iron, IRON).add(new THREE.SphereGeometry(0.13, 14, 10), 0xffb350, { at: [0, 1.32, 1.52], glow: 3.2 });
+    return m.geometry();
+  });
 
-/** A ribbed pumpkin; carved ones get a glowing face and are returned with userData.glow. */
-export function pumpkin(s = 1, carved = false, color: number = PUMPKIN): THREE.Group {
-  const g = new THREE.Group();
-  const body = new THREE.Group();
-  for (let i = 0; i < 6; i++) {
-    const rib = put(body, toonMesh(new THREE.SphereGeometry(0.32, 10, 8), color, { outline: 0.015, emissive: carved ? 0x3a1800 : 0 }), Math.cos((i / 6) * Math.PI * 2) * 0.16, 0.3, Math.sin((i / 6) * Math.PI * 2) * 0.16);
-    rib.scale.set(0.8, 0.85, 0.8);
-  }
-  put(body, cyl(0.04, 0.06, 0.25, 0x6fbf7a, 5, 0.01), 0, 0.62, 0).rotation.z = 0.2;
-  g.add(body);
-  if (carved) {
-    const face = live(put(g, new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.46), jackFace()), 0, 0.32, 0.43));
-    face.renderOrder = 2;
-    const glow = live(glowSprite(0xffb85c, 1.4, 0.55));
-    put(g, glow, 0, 0.35, 0.5);
-    g.userData.glow = glow;
-  }
-  g.scale.setScalar(s);
-  return g;
-}
-
-/** Scarecrow with a pumpkin head that slowly turns to watch you. userData.head. */
-export function scarecrow(): THREE.Group {
-  const g = new THREE.Group();
-  put(g, cyl(0.07, 0.09, 2.6, BARK, 6, 0.015), 0, 1.3, 0);
-  put(g, box(2, 0.1, 0.1, BARK, 0.012), 0, 1.9, 0);
-  put(g, box(0.8, 0.9, 0.45, 0x8fb8e8, 0.02), 0, 1.65, 0);
-  for (const s of [-1, 1]) {
-    put(g, box(0.5, 0.3, 0.3, 0x8fb8e8, 0.015), s * 0.55, 1.9, 0);
-    put(g, toonMesh(new THREE.ConeGeometry(0.12, 0.35, 5), Palette.butter, { outline: 0.01 }), s * 0.95, 1.9, 0).rotation.z = (s * Math.PI) / 2;
-  }
-  put(g, box(0.82, 0.1, 0.47, 0xc98a5a, false), 0, 1.25, 0);
-  const head = live(new THREE.Group());
-  put(g, head, 0, 2.15, 0);
-  head.add(pumpkin(1.1, true));
-  const brim = put(head, cyl(0.55, 0.55, 0.05, 0x6a5596, 14, 0.012), 0, 0.68, 0);
-  brim.rotation.z = 0.12;
-  put(head, cyl(0.2, 0.3, 0.5, 0x6a5596, 10, 0.012), 0, 0.92, 0).rotation.z = 0.25;
-  g.userData.head = head;
-  return g;
-}
-
-/** Glasshouse with a white frame, minty panes and plants inside. */
-export function greenhouse(): THREE.Group {
-  const g = new THREE.Group();
-  const W = 5;
-  const D = 3.4;
-  const H = 2.2;
-  put(g, box(W + 0.3, 0.3, D + 0.3, STONE, 0.02), 0, 0.15, 0);
-  const glass = new THREE.MeshStandardMaterial({ color: 0xc8fff0, transparent: true, opacity: 0.35, depthWrite: false });
-  const pane = (w: number, h: number) => new THREE.Mesh(new THREE.PlaneGeometry(w, h), glass);
-  for (const z of [-D / 2, D / 2]) put(g, pane(W, H), 0, 0.3 + H / 2, z);
-  for (const x of [-W / 2, W / 2]) put(g, pane(D, H), x, 0.3 + H / 2, 0).rotation.y = Math.PI / 2;
-  for (const s of [-1, 1]) {
-    const roof = put(g, pane(W, D * 0.62), 0, 0.3 + H + 0.55, s * D * 0.25);
-    roof.rotation.x = -Math.PI / 2 + s * 0.6;
-  }
-  for (const x of [-W / 2, -W / 4, 0, W / 4, W / 2]) {
-    for (const z of [-D / 2, D / 2]) put(g, box(0.08, H, 0.08, TRIM, 0.01), x, 0.3 + H / 2, z);
-    put(g, box(0.08, 0.08, D, TRIM, 0.01), x, 0.3 + H, 0);
-    for (const s of [-1, 1]) {
-      const rafter = put(g, box(0.08, 0.08, D * 0.62, TRIM, 0.01), x, 0.3 + H + 0.55, s * D * 0.25);
-      rafter.rotation.x = s * 0.6;
+/** Lily pads, some in flower. */
+export function lilyGeo(flower: boolean): THREE.BufferGeometry {
+  return once(`manor:lily:${flower}`, () => {
+    const m = new Model().add(new THREE.CylinderGeometry(0.42, 0.38, 0.035, 22, 1, false, 0.25, 5.8), 0x3f8a4a, { roughness: 0.3 });
+    if (flower) for (let ring = 0; ring < 2; ring++) for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + ring * 0.45;
+      m.add(new THREE.SphereGeometry(0.13, 9, 7), ring ? 0xffd0ec : 0xff7ac0, { at: [Math.cos(a) * (0.13 - ring * 0.05), 0.09 + ring * 0.05, Math.sin(a) * (0.13 - ring * 0.05)], rot: [0, -a, 0.6 + ring * 0.4], scale: [1, 0.3, 0.5], glow: 0.5 });
     }
-  }
-  put(g, box(W, 0.1, 0.1, TRIM, 0.01), 0, 0.3 + H + 1.1, 0);
-  // Planters and leafy things inside.
-  for (const x of [-1.6, 0, 1.6]) {
-    put(g, box(1.2, 0.5, 0.8, 0xc98a5a, 0.015), x, 0.55, -0.8);
-    put(g, toonMesh(new THREE.IcosahedronGeometry(0.5, 1), x ? HEDGE : 0xff9ec8, { outline: 0.015 }), x, 1.15, -0.8);
-  }
-  // A giant toothy flytrap peeking out of a pot (its jaw is live).
-  put(g, cyl(0.45, 0.35, 0.6, 0xc98a5a, 10, 0.015), 1.4, 0.6, 0.7);
-  put(g, cyl(0.06, 0.08, 0.8, 0x6fbf7a, 6, 0.01), 1.4, 1.2, 0.7);
-  const jaw = live(new THREE.Group());
-  put(g, jaw, 1.4, 1.6, 0.7);
-  for (const s of [-1, 1]) {
-    const lip = put(jaw, new THREE.Group(), 0, 0, 0);
-    lip.userData.side = s;
-    const half = put(lip, toonMesh(new THREE.SphereGeometry(0.32, 10, 6, 0, Math.PI), 0x8fe08a, { outline: 0.012 }), 0, 0, 0);
-    half.rotation.z = s > 0 ? 0 : Math.PI;
-    half.scale.set(1, 0.55, 1);
-    for (let i = 0; i < 5; i++) {
-      const tooth = put(lip, toonMesh(new THREE.ConeGeometry(0.03, 0.12, 4), TRIM, { outline: false }), -0.24 + i * 0.12, 0, 0.25);
-      tooth.rotation.z = s > 0 ? Math.PI : 0;
-    }
-  }
-  g.userData.jaw = jaw;
-  return g;
+    if (flower) m.add(new THREE.SphereGeometry(0.05, 9, 7), 0xffe07a, { at: [0, 0.18, 0], glow: 2.5 });
+    return m.geometry();
+  });
 }
 
-/** Little boathouse on stilts plus a jetty. Faces +z, water toward -z. */
-export function boathouse(): THREE.Group {
-  const g = new THREE.Group();
-  for (const x of [-1.3, 1.3]) for (const z of [-1, 1]) put(g, cyl(0.1, 0.1, 1.2, BARK, 6, 0.01), x, 0.3, z);
-  put(g, box(3, 0.15, 2.4, 0xc9a0b8, 0.015), 0, 0.8, 0);
-  put(g, box(2.8, 1.8, 2.2, 0x9fc7e8, 0.025), 0, 1.75, 0);
-  put(g, hipRoof(3.4, 2.8, 1.2, ROOF_DARK, 0.02), 0, 3.2, 0);
-  put(g, windowPane(0.6, 0.6), 0, 1.9, 1.12);
-  // Jetty out over the water.
-  for (let i = 0; i < 6; i++) put(g, box(1.1, 0.1, 0.42, 0xc9a0b8, 0.01), 0, 0.72, -1.6 - i * 0.48);
-  for (const x of [-0.5, 0.5]) for (const z of [-2, -3.6]) put(g, cyl(0.07, 0.07, 1.2, BARK, 5, false), x, 0.3, z);
-  return g;
-}
+/** Three tiers of stone and a drowsy stone fish. The water is the board's. */
+export const fountain = () =>
+  kitMesh('fountain', () => {
+    const m = new Model();
+    m.add(turned([[1.55, 0.1], [1.85, 0.1], [1.75, 0.2], [1.8, 0.45], [1.95, 0.55], [1.9, 0.66], [1.62, 0.66], [1.55, 0.3]], 44), 0xa098ac, { ...STONE, paint: mossy(0.35) });
+    m.add(turned([[0, 0.1], [0.5, 0.1], [0.42, 0.3], [0.2, 0.5], [0.17, 0.95], [0.3, 1.1], [0.85, 1.28], [0.9, 1.38], [0.8, 1.38], [0.3, 1.24], [0.14, 1.3], [0.12, 1.65], [0.2, 1.75], [0, 1.78]], 32), 0xa098ac, { ...STONE, paint: mossy(0.35) });
+    m.sculpt(blend(0.08, ellipsoid([0, 2.05, 0.02], [0.2, 0.26, 0.24]), limb([0, 1.85, 0.05], [0, 1.72, 0.2], 0.12, 0.09), lock([[0, 2.2, -0.08], [0, 2.45, -0.22], [0.12, 2.65, -0.1], [0.24, 2.72, 0.02]], taper(0.12, 0.5)), limb([-0.15, 2.05, 0], [-0.36, 2.0, -0.1], 0.06, 0.02), limb([0.15, 2.05, 0], [0.36, 2.0, -0.1], 0.06, 0.02)), 0xb0a8bc, { ...STONE, cell: 0.04, min: [-0.45, 1.55, -0.45], max: [0.45, 2.9, 0.4] });
+    return m.geometry();
+  });
 
-/** Rowboat, faces +z. */
-export function rowboat(): THREE.Group {
-  const g = new THREE.Group();
-  const hull = put(g, toonMesh(new THREE.SphereGeometry(0.7, 14, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), 0xff9ec8, { outline: 0.02 }), 0, 0.3, 0);
-  hull.scale.set(0.7, 0.5, 1.6);
-  put(g, box(0.9, 0.06, 0.25, 0xc9a0b8, false), 0, 0.28, 0.2);
-  for (const s of [-1, 1]) {
-    const oar = put(g, cyl(0.03, 0.03, 1.6, 0xc98a5a, 5, false), s * 0.55, 0.35, 0.1);
-    oar.rotation.set(0.2, 0, (s * Math.PI) / 2.6);
-  }
-  put(g, box(0.25, 0.25, 0.25, Palette.butter, false), 0, 0.42, -0.5);
-  return g;
-}
-
-/**
- * Friendly sheet ghost: round head, wavy skirt, big eyes. userData.arms holds
- * the two little nubs that wave.
- */
-export function ghost(s = 1, tint: number = GHOST): THREE.Group {
-  const g = new THREE.Group();
-  const mat = toon(tint, { transparent: true, opacity: 0.88, emissive: 0x2a2840 });
-  const pts: THREE.Vector2[] = [];
-  for (let i = 0; i <= 12; i++) {
-    const k = i / 12;
-    // Dome on top flaring out to a skirt.
-    const y = 1.4 - k * 1.4;
-    const r = k < 0.45 ? Math.sin((k / 0.45) * (Math.PI / 2)) * 0.55 : 0.55 + (k - 0.45) * 0.35;
-    pts.push(new THREE.Vector2(Math.max(0.001, r), y));
-  }
-  const body = new THREE.Mesh(new THREE.LatheGeometry(pts.reverse(), 18), mat);
-  body.material.side = THREE.DoubleSide;
-  g.add(body);
-  // Scalloped hem.
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    const b = put(g, new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), mat), Math.cos(a) * 0.68, 0.02, Math.sin(a) * 0.68);
-    b.scale.y = 0.8;
-  }
-  for (const side of [-1, 1]) {
-    const eye = put(g, new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshBasicMaterial({ color: Palette.ink })), side * 0.19, 1.02, 0.47);
-    eye.scale.set(0.8, 1.2, 0.5);
-    const blush = put(g, new THREE.Mesh(new THREE.CircleGeometry(0.07, 10), new THREE.MeshBasicMaterial({ color: 0xffb0d0, transparent: true, opacity: 0.8 })), side * 0.3, 0.86, 0.5);
-    blush.rotation.y = side * 0.4;
-  }
-  const mouth = put(g, new THREE.Mesh(new THREE.CircleGeometry(0.07, 12), new THREE.MeshBasicMaterial({ color: Palette.ink })), 0, 0.84, 0.53);
-  mouth.scale.y = 1.3;
-  const arms: THREE.Object3D[] = [];
-  for (const side of [-1, 1]) {
-    const pivot = put(g, new THREE.Group(), side * 0.55, 0.75, 0.05);
-    const arm = put(pivot, new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 6), mat), side * 0.15, 0, 0);
-    arm.scale.set(1.5, 0.7, 0.8);
-    pivot.userData.side = side;
-    arms.push(pivot);
-  }
-  const glow = glowSprite(0xd8d0ff, 3, 0.25);
-  glow.position.y = 0.8;
-  g.add(glow);
-  g.userData.arms = arms;
-  g.scale.setScalar(s);
-  return g;
-}
-
-/** Gas lamp post with a flickering glow (pushed into `glows`). */
-export function gasLamp(glows: THREE.Sprite[]): THREE.Group {
-  const g = new THREE.Group();
-  put(g, cyl(0.2, 0.24, 0.3, IRON, 8, 0.015), 0, 0.15, 0);
-  put(g, cyl(0.06, 0.08, 2.6, IRON, 6, 0.015), 0, 1.45, 0);
-  put(g, toonMesh(new THREE.CylinderGeometry(0.2, 0.14, 0.45, 6), Palette.butter, { emissive: 0x665500, outline: 0.012 }), 0, 2.95, 0);
-  put(g, toonMesh(new THREE.ConeGeometry(0.28, 0.3, 6), IRON, { outline: 0.01 }), 0, 3.32, 0);
-  const glow = live(glowSprite(0xffd27a, 1.6, 0.8));
-  put(g, glow, 0, 2.95, 0);
-  glows.push(glow);
-  return g;
-}
-
-/** Stone wishing well with a little roof and a bucket. */
-export function wishingWell(): THREE.Group {
-  const g = new THREE.Group();
-  const ring = put(g, toonMesh(new THREE.CylinderGeometry(0.9, 0.95, 0.9, 16, 1, true), STONE, { outline: 0.025 }), 0, 0.45, 0);
-  (ring.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
-  put(g, toonMesh(new THREE.TorusGeometry(0.9, 0.1, 6, 18), STONE_DARK, { outline: 0.012 }), 0, 0.9, 0).rotation.x = Math.PI / 2;
-  const water = put(g, new THREE.Mesh(new THREE.CircleGeometry(0.85, 16), new THREE.MeshBasicMaterial({ color: 0x5fd3b0 })), 0, 0.5, 0);
-  water.rotation.x = -Math.PI / 2;
-  for (const x of [-0.8, 0.8]) put(g, box(0.12, 1.6, 0.12, BARK, 0.012), x, 1.6, 0);
-  put(g, prism(2.3, 0.9, 1.9, ROOF, 0.02), 0, 2.35, 0).rotation.y = Math.PI / 2;
-  put(g, cyl(0.06, 0.06, 1.6, BARK, 6, false), 0, 2, 0).rotation.z = Math.PI / 2;
-  put(g, cyl(0.15, 0.12, 0.25, 0xc98a5a, 8, 0.01), 0.2, 1.4, 0);
-  return g;
-}
-
-/** Big old tree with a rope swing; userData.swing pivots at the branch. */
-export function swingTree(): THREE.Group {
-  const g = gnarledTree(7, true);
-  g.scale.setScalar(1.3);
-  const branch = put(g, cyl(0.06, 0.1, 2, BARK, 6, 0.015), 0.5, 2.6, 0);
-  branch.rotation.z = Math.PI / 2;
-  const swing = live(new THREE.Group());
-  put(g, swing, 1.1, 2.6, 0);
-  for (const z of [-0.25, 0.25]) put(swing, cyl(0.015, 0.015, 1.7, 0xfff0c8, 4, false), 0, -0.85, z);
-  put(swing, box(0.3, 0.06, 0.7, 0xff9ec8, 0.01), 0, -1.7, 0);
-  g.userData.swing = swing;
-  return g;
-}
-
-/** Black(ish) cat sitting on a ledge, tail swishing. userData.tail. */
-export function cat(): THREE.Group {
-  const g = new THREE.Group();
-  const fur = 0x4a3d6b;
-  const body = put(g, toonMesh(new THREE.SphereGeometry(0.28, 12, 8), fur, { outline: 0.015 }), 0, 0.28, 0);
-  body.scale.set(0.9, 1.2, 0.8);
-  put(g, toonMesh(new THREE.SphereGeometry(0.2, 12, 8), fur, { outline: 0.015 }), 0, 0.7, 0.05);
-  for (const s of [-1, 1]) {
-    put(g, toonMesh(new THREE.ConeGeometry(0.07, 0.16, 4), fur, { outline: 0.01 }), s * 0.11, 0.9, 0.04);
-    put(g, new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), new THREE.MeshBasicMaterial({ color: 0xc8ff8a })), s * 0.08, 0.73, 0.21);
-  }
-  const tail = live(new THREE.Group());
-  put(g, tail, 0, 0.1, -0.22);
-  const t = put(tail, cyl(0.04, 0.05, 0.6, fur, 6, 0.01), 0, 0.3, -0.05);
-  t.rotation.x = -0.3;
-  g.userData.tail = tail;
-  return g;
-}
-
-/** A crooked signpost with planks pointing around the grounds. */
 export function signpost(labels: [string, number][]): THREE.Group {
   const g = new THREE.Group();
-  put(g, cyl(0.08, 0.1, 2.6, BARK, 6, 0.015), 0, 1.3, 0);
+  g.add(kitMesh('signpost', () => new Model().add(new THREE.CylinderGeometry(0.08, 0.11, 2.5, 9), Tone.wood, { at: [0, 1.25, 0], rot: [0, 0, 0.05], finish: 'wood' }).add(new THREE.ConeGeometry(0.16, 0.2, 9), Tone.woodDark, { at: [-0.06, 2.58, 0] }).geometry()));
   labels.forEach(([text, ry], i) => {
-    const arm = put(g, new THREE.Group(), 0, 2.2 - i * 0.42, 0, ry);
-    const plank = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.32, 0.06), [
-      toon(0xc9a0b8),
-      toon(0xc9a0b8),
-      toon(0xc9a0b8),
-      toon(0xc9a0b8),
-      new THREE.MeshBasicMaterial({ map: textTexture(text, '#c9a0b8', '#fff6e6', 256, 64, '900 34px system-ui, sans-serif') }),
-      new THREE.MeshBasicMaterial({ map: textTexture(text, '#c9a0b8', '#fff6e6', 256, 64, '900 34px system-ui, sans-serif') }),
-    ]);
-    put(arm, plank, 0.55, 0, 0);
+    const arm = new THREE.Group();
+    arm.position.set(-0.03, 2.2 - i * 0.42, 0);
+    arm.rotation.y = ry;
+    arm.add(kitMesh('signarm', () => new Model().add(cut(new THREE.Shape([[-0.15, -0.17], [1.2, -0.17], [1.45, 0], [1.2, 0.17], [-0.15, 0.17]].map(([x, y]) => new THREE.Vector2(x, y))), 0.07), 0x9a6a42, { finish: 'wood', grain: 'x' }).geometry()));
+    for (const s of [0, Math.PI]) {
+      const t = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.28), new THREE.MeshBasicMaterial({ map: textTexture(text, 'rgba(0,0,0,0)', '#ffe9b8', 256, 60, '700 40px Georgia, serif'), transparent: true }));
+      t.position.set(0.55, 0, s ? -0.052 : 0.052);
+      t.rotation.y = s;
+      arm.add(t);
+    }
+    g.add(arm);
   });
   return g;
 }
 
-/** Wrought-iron archway over the walk with the manor's name. */
-export function archway(): THREE.Group {
-  const g = new THREE.Group();
-  for (const x of [-1.6, 1.6]) {
-    put(g, box(0.5, 3, 0.5, STONE, 0.02), x, 1.5, 0);
-    put(g, toonMesh(new THREE.SphereGeometry(0.28, 10, 8), STONE, { outline: 0.012 }), x, 3.3, 0);
-  }
-  const arc = put(g, toonMesh(new THREE.TorusGeometry(1.6, 0.07, 6, 24, Math.PI), IRON, { outline: false }), 0, 2.9, 0);
-  arc.scale.y = 0.6;
-  const sign = put(g, new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.5), new THREE.MeshBasicMaterial({ map: textTexture('HOLLOW HILL', 'rgba(0,0,0,0)', '#fff6e6', 320, 64, '900 44px system-ui, sans-serif'), transparent: true, side: THREE.DoubleSide })), 0, 3.45, 0);
-  sign.renderOrder = 1;
-  // Iron curls along the top.
-  for (const x of [-0.8, 0, 0.8]) put(g, toonMesh(new THREE.TorusGeometry(0.16, 0.03, 5, 10), IRON, { outline: false }), x, 3.95, 0);
-  return g;
-}
+// ------------------------------------------------------------------ residents
 
-/** Fountain with a little ghost statue spitting water. userData.spray. */
-export function fountain(): THREE.Group {
-  const g = new THREE.Group();
-  const basin = put(g, toonMesh(new THREE.CylinderGeometry(1.6, 1.7, 0.5, 18, 1, true), STONE, { outline: 0.025 }), 0, 0.25, 0);
-  (basin.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
-  put(g, toonMesh(new THREE.TorusGeometry(1.6, 0.1, 6, 20), STONE_DARK, { outline: 0.012 }), 0, 0.5, 0).rotation.x = Math.PI / 2;
-  const w = put(g, new THREE.Mesh(new THREE.CircleGeometry(1.55, 18), new THREE.MeshBasicMaterial({ color: 0x8fd3f0 })), 0, 0.38, 0);
-  w.rotation.x = -Math.PI / 2;
-  put(g, cyl(0.25, 0.35, 1.2, STONE, 10, 0.015), 0, 0.9, 0);
-  const statue = put(g, ghost(0.55, STONE), 0, 1.5, 0);
-  // Stone ghost: swap its see-through material for a solid one.
-  statue.traverse((o) => {
-    if (o instanceof THREE.Mesh && o.material instanceof THREE.MeshStandardMaterial) o.material = toon(STONE);
-    if (o instanceof THREE.Sprite) o.visible = false;
+/** See-through, brightest at the edges, dissolving into nothing at the tail. */
+function ghostMaterial(tint: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: clock, uTint: { value: new THREE.Color(tint) } },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      varying vec3 vN, vV;
+      varying float vY;
+      void main() {
+        vec3 p = position;
+        float loose = smoothstep(1.0, 0.0, p.y);
+        p.x += sin(uTime * 2.2 + p.y * 4.0) * 0.09 * loose;
+        p.z += cos(uTime * 1.7 + p.y * 3.0) * 0.07 * loose;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        vN = normalize(normalMatrix * normal);
+        vV = normalize(-mv.xyz);
+        vY = position.y;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uTint;
+      varying vec3 vN, vV;
+      varying float vY;
+      void main() {
+        float edge = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 1.7);
+        float top = max(normalize(vN).y, 0.0);
+        vec3 col = uTint * (0.42 + top * 0.3) + mix(uTint, vec3(1.0), 0.5) * edge * 1.15;
+        gl_FragColor = vec4(col, (0.62 + edge * 0.38) * smoothstep(-0.15, 0.75, vY));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    transparent: true,
   });
-  const spray = live(new THREE.Group());
-  put(g, spray, 0, 1.95, 0.3);
-  for (let i = 0; i < 5; i++) {
-    const drop = put(spray, new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 4), new THREE.MeshBasicMaterial({ color: 0xc8f0ff })), 0, 0, 0);
-    drop.userData.k = i / 5;
+}
+
+export type Resident = 'butler' | 'dame' | 'cook' | 'child' | 'lodger';
+const TINTS: Record<Resident, number> = { butler: 0x8fc8ff, dame: 0xd8a8ff, cook: 0xa8ffd0, child: 0xffe0a0, lodger: 0x5dffc0 };
+
+/**
+ * A resident ghost: a long, drowsy teardrop of mist with small hands, dressed
+ * for whatever they were doing at the time. userData.arms holds the arms.
+ */
+export function resident(who: Resident, scale = 1): THREE.Group {
+  const g = new THREE.Group();
+  const mat = ghostMaterial(TINTS[who]);
+  const wide = who === 'cook' ? 1.25 : who === 'lodger' ? 1.15 : 1;
+  const body = new THREE.Mesh(
+    once(`manor:ghost:${who}`, () => {
+      const parts = [ellipsoid([0, 1.62, 0], [0.36, 0.38, 0.34]), limb([0, 1.35, 0], [0, 0.8, 0], 0.27 * wide, 0.34 * wide), lock([[0, 0.8, 0], [0.05, 0.4, -0.1], [-0.12, 0.1, -0.32], [0.08, -0.05, -0.62]], (t) => (0.33 - t * 0.27) * wide)];
+      if (who === 'dame') parts.push(limb([0, 0.85, 0], [0, 0.6, 0], 0.4, 0.46));
+      return sculpt(blend(0.16, ...parts), { cell: 0.05, min: [-0.75, -0.35, -0.85], max: [0.75, 2.15, 0.75] });
+    }),
+    mat,
+  );
+  body.renderOrder = 6;
+  g.add(body);
+  const arms: THREE.Object3D[] = [];
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Mesh(once('manor:ghostarm', () => sculpt(blend(0.05, limb([0, 0, 0], [0.24, -0.1, 0.1], 0.1, 0.075), ball(0.32, -0.1, 0.16, 0.1), limb([0.32, -0.04, 0.16], [0.3, 0.06, 0.22], 0.045, 0.035)), { cell: 0.035, min: [-0.15, -0.28, -0.15], max: [0.5, 0.2, 0.35] }).translate(0, 1, 0)), mat);
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 0.26 * wide, 1.22, 0.04);
+    pivot.scale.x = side;
+    arm.position.y = -1;
+    arm.renderOrder = 6;
+    pivot.add(arm);
+    pivot.userData.side = side;
+    g.add(pivot);
+    arms.push(pivot);
   }
-  g.userData.spray = spray;
+  const face = kitMesh(`ghostface:${who}`, () => {
+    const m = new Model();
+    const ink = 0x1c2140;
+    for (const s of [-1, 1]) {
+      m.add(new THREE.SphereGeometry(0.075, 14, 10), who === 'lodger' ? 0xe8ff9a : ink, { at: [s * 0.135, 1.64, 0.31], scale: [0.85, 1.25, 0.5], roughness: 0.1, glow: who === 'lodger' ? 3 : 0 });
+      if (who !== 'lodger') m.add(new THREE.SphereGeometry(0.022, 8, 6), 0xffffff, { at: [s * 0.135 + 0.02, 1.685, 0.35], glow: 1 }).add(new THREE.CapsuleGeometry(0.013, 0.09, 3, 7), ink, { at: [s * 0.14, 1.78, 0.29], rot: [0, 0, Math.PI / 2 + s * 0.35] });
+    }
+    m.add(new THREE.SphereGeometry(0.05, 12, 9), ink, { at: [0, 1.47, 0.325], scale: [who === 'lodger' ? 2.4 : 1.1, who === 'lodger' ? 0.7 : 1.2, 0.5] });
+    if (who === 'butler') {
+      m.add(new THREE.SphereGeometry(0.3, 22, 14, 0, 6.3, 0, 1.57), 0x232a4a, { at: [0, 1.9, 0], rot: [0, 0, -0.1], finish: 'fabric' }).add(new THREE.CylinderGeometry(0.44, 0.44, 0.04, 26), 0x232a4a, { at: [0, 1.9, 0], rot: [0, 0, -0.1] }).add(new THREE.TorusGeometry(0.3, 0.03, 7, 24), 0xc22d4a, { at: [0, 1.95, 0], rot: [Math.PI / 2, 0.1, 0] });
+      for (const s of [-1, 1]) m.add(new THREE.ConeGeometry(0.075, 0.17, 4), 0xc22d4a, { at: [s * 0.08, 1.27, 0.3], rot: [0, 0, s * 1.57] }).add(new THREE.CapsuleGeometry(0.03, 0.12, 4, 8), 0xe8f0ff, { at: [s * 0.08, 1.54, 0.33], rot: [0, 0, s * 1.25] });
+    } else if (who === 'dame') {
+      m.add(turned([[0, 0], [0.55, 0], [0.58, 0.03], [0.26, 0.08], [0.24, 0.24], [0, 0.27]], 26), 0x7a2f8c, { at: [0, 1.86, -0.03], rot: [-0.12, 0, 0.12], finish: 'fabric' });
+      for (let i = 0; i < 3; i++) m.add(new THREE.CapsuleGeometry(0.05, 0.3, 4, 9), [0xffc53d, 0xff7ac0, 0xffffff][i], { at: [0.2 + i * 0.05, 2.18, -0.1], rot: [0.3, 0, -0.5 - i * 0.25], finish: 'fur' });
+      for (let i = 0; i < 9; i++) m.add(new THREE.SphereGeometry(0.035, 9, 7), 0xfff4e0, { at: [Math.sin((i - 4) * 0.35) * 0.29, 1.27 - Math.cos((i - 4) * 0.35) * 0.05, Math.cos((i - 4) * 0.35) * 0.3], glow: 0.6 });
+    } else if (who === 'cook') {
+      m.add(new THREE.CylinderGeometry(0.25, 0.23, 0.22, 20), 0xffffff, { at: [0, 1.98, 0], finish: 'fabric' });
+      for (let i = 0; i < 6; i++) m.add(new THREE.SphereGeometry(0.17, 12, 9), 0xffffff, { at: [Math.cos(i * 1.05) * 0.16, 2.18, Math.sin(i * 1.05) * 0.16], finish: 'fabric' });
+      m.add(new THREE.CylinderGeometry(0.02, 0.02, 0.6, 7), Tone.wood, { at: [0.6, 1.25, 0.3], rot: [0.4, 0, -0.4] }).add(new THREE.SphereGeometry(0.09, 12, 9), Tone.wood, { at: [0.71, 1.52, 0.42], scale: [1, 1.2, 0.5] });
+    } else if (who === 'child') {
+      m.add(new THREE.ConeGeometry(0.2, 0.5, 18), 0xc22d4a, { at: [0.02, 2.13, 0], rot: [0, 0, -0.12] }).add(new THREE.SphereGeometry(0.075, 12, 9), 0xffe07a, { at: [0.06, 2.4, 0], glow: 1 }).add(new THREE.CylinderGeometry(0.006, 0.006, 1.3, 4), 0xffffff, { at: [0.5, 1.8, 0.2], rot: [0, 0, -0.15] }).add(new THREE.SphereGeometry(0.26, 18, 14), 0xff5a4a, { at: [0.6, 2.65, 0.2], scale: [1, 1.15, 1], roughness: 0.12, glow: 0.35 });
+    } else {
+      // The Lodger: tall collar, a crown of candles, keys on a chain.
+      for (const s of [-1, 1]) m.add(new THREE.SphereGeometry(0.36, 16, 12, 0, 3.14), 0x2a1f4a, { at: [s * 0.2, 1.35, -0.1], rot: [0, s * 0.8, s * -0.35], scale: [0.6, 1.1, 0.25], finish: 'fabric' });
+      m.add(new THREE.TorusGeometry(0.27, 0.05, 8, 26), 0xffc53d, { ...GOLD, at: [0, 1.93, 0], rot: [Math.PI / 2, 0, 0] });
+      for (let i = 0; i < 6; i++) m.add(new THREE.CylinderGeometry(0.03, 0.035, 0.2, 8), 0xfff0d2, { at: [Math.cos(i * 1.05) * 0.26, 2.05, Math.sin(i * 1.05) * 0.26], glow: 0.4 }).add(new THREE.SphereGeometry(0.045, 9, 7), 0x7affd0, { at: [Math.cos(i * 1.05) * 0.26, 2.22, Math.sin(i * 1.05) * 0.26], scale: [0.7, 1.9, 0.7], glow: 5 });
+      for (let i = 0; i < 3; i++) m.add(new THREE.TorusGeometry(0.06, 0.016, 6, 14), 0xffc53d, { ...GOLD, at: [-0.12 + i * 0.12, 1.02, 0.36] }).add(bx(0.03, 0.18, 0.03), 0xffc53d, { ...GOLD, at: [-0.12 + i * 0.12, 0.88, 0.36] });
+    }
+    return m.geometry();
+  });
+  face.castShadow = false;
+  g.add(face);
+  const halo = glowSprite(TINTS[who], 3.2, 0.2);
+  halo.position.y = 1.2;
+  g.add(halo);
+  g.userData.arms = arms;
+  g.scale.setScalar(scale);
   return g;
 }
 
-/** Glowing toadstool for the scatter. */
-export function toadstool(color: number): THREE.Group {
+/** Bat with ribbed, scalloped wings; flies with the shared bird routine. */
+export function bat(): Bird {
+  const group = new THREE.Group();
+  group.add(
+    kitMesh('bat', () => {
+      const m = new Model();
+      m.sculpt(blend(0.06, ellipsoid([0, 0, 0], [0.15, 0.15, 0.25]), ball(0, 0.08, 0.27, 0.14), limb([-0.07, 0.17, 0.25], [-0.13, 0.36, 0.22], 0.06, 0.012), limb([0.07, 0.17, 0.25], [0.13, 0.36, 0.22], 0.06, 0.012)), 0x5a4270, { cell: 0.035, min: [-0.25, -0.2, -0.32], max: [0.25, 0.42, 0.45], finish: 'fur' });
+      return m.pair(new THREE.SphereGeometry(0.03, 9, 7), 0xffd24a, { at: [0.055, 0.12, 0.385], glow: 3 }).geometry();
+    }),
+  );
+  const wings: THREE.Object3D[] = [];
+  for (const side of [-1, 1]) {
+    const pivot = new THREE.Group();
+    pivot.position.x = side * 0.1;
+    const wing = kitMesh(`batwing:${side}`, () => {
+      const s = new THREE.Shape();
+      s.moveTo(0, 0.12);
+      s.quadraticCurveTo(0.4, 0.42, 0.95, 0.1);
+      s.quadraticCurveTo(0.8, 0.02, 0.76, -0.22);
+      s.quadraticCurveTo(0.6, -0.08, 0.48, -0.32);
+      s.quadraticCurveTo(0.3, -0.12, 0.16, -0.28);
+      s.quadraticCurveTo(0.08, -0.15, 0, -0.16);
+      const m = new Model().add(cut(s, 0.012, 0).rotateX(-Math.PI / 2).rotateY(0), 0x43305a, { scale: [side, 1, 1], roughness: 0.7 });
+      for (const [x, z] of [[0.95, -0.1], [0.76, 0.22], [0.48, 0.32]]) m.add(tube([[0.02, 0.01, -0.1], [side * x * 0.5, 0.03, z * 0.4 - 0.1], [side * x, 0.01, z]], 0.014, 8, 5), 0x6a5084);
+      return m.geometry();
+    });
+    (wing.material as THREE.Material).side = THREE.DoubleSide;
+    pivot.add(wing);
+    pivot.userData.side = side;
+    group.add(pivot);
+    wings.push(pivot);
+  }
+  return { group, wings };
+}
+
+/** The cat who actually runs the place. userData.tail swishes. */
+export function cat(): THREE.Group {
   const g = new THREE.Group();
-  put(g, cyl(0.06, 0.08, 0.3, TRIM, 6, false), 0, 0.15, 0);
-  const cap = put(g, toonMesh(new THREE.SphereGeometry(0.2, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), color, { emissive: 0x302040, outline: 0.012 }), 0, 0.28, 0);
-  cap.scale.y = 0.7;
+  g.add(
+    kitMesh('cat', () => {
+      const m = new Model();
+      const fur = 0x2c2438;
+      m.sculpt(blend(0.09, ellipsoid([0, 0.3, 0], [0.22, 0.32, 0.26]), ball(0, 0.72, 0.1, 0.2), limb([-0.1, 0.84, 0.08], [-0.15, 1.02, 0.06], 0.07, 0.015), limb([0.1, 0.84, 0.08], [0.15, 1.02, 0.06], 0.07, 0.015), limb([-0.09, 0.4, 0.16], [-0.09, 0.05, 0.24], 0.07, 0.06), limb([0.09, 0.4, 0.16], [0.09, 0.05, 0.24], 0.07, 0.06), ball(0, 0.67, 0.25, 0.08)), fur, { cell: 0.035, min: [-0.32, -0.03, -0.32], max: [0.32, 1.1, 0.4], finish: 'fur' });
+      return m.pair(new THREE.SphereGeometry(0.045, 12, 9), 0xc8ff5a, { at: [0.08, 0.76, 0.26], scale: [1, 1.1, 0.6], glow: 1.8 }).add(new THREE.SphereGeometry(0.022, 8, 6), 0xff8aa8, { at: [0, 0.69, 0.33] }).add(new THREE.TorusGeometry(0.15, 0.025, 7, 20), 0xc22d4a, { at: [0, 0.56, 0.06], rot: [Math.PI / 2 - 0.2, 0, 0] }).geometry();
+    }),
+  );
+  const tail = new THREE.Group();
+  tail.position.set(0, 0.1, -0.22);
+  tail.add(kitMesh('cattail', () => new Model().sculpt(lock([[0, 0, 0], [0.05, 0.12, -0.2], [0, 0.4, -0.28], [0.08, 0.6, -0.2]], () => 0.05), 0x2c2438, { cell: 0.03, min: [-0.12, -0.08, -0.4], max: [0.2, 0.72, 0.1], finish: 'fur' }).geometry()));
+  g.add(tail);
+  g.userData.tail = tail;
   return g;
 }
