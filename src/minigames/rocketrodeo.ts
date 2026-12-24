@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { rocketTheme } from '../audio/songs/rocketLavaThemes';
-import { Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { toon } from '../render/toon';
 import { fall, knockOut, ring, stick } from './common';
+import { boulder, Burst, daylight, dice, Drift, glow, scatter, type Spot } from './landscape';
+import { makeCorral, makeFlame, makeMoon, makePlanet, makePlanetRings, makeRocket } from './rocketrodeoProps';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const RADIUS = 9;
@@ -29,6 +29,9 @@ interface Rocket {
   cooldown: number;
 }
 
+/** Where the plume leaves the nozzle. */
+const FLAME_Z = -1.06;
+
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /**
@@ -42,46 +45,20 @@ class RocketRodeo extends Minigame {
   private clock = 0;
   private radius = RADIUS;
   private deck!: THREE.Group;
+  private planet = makePlanet();
+  private belts: THREE.InstancedMesh[] = [];
+  private smoke!: Burst;
+  private puff = 0;
 
   protected setup(): void {
-    arenaBasics(this.scene, [0x2c2a5c, 0xffb8d8], 0x55488f, -16);
-    // Stars in the sky, kept low-key.
-    for (let i = 0; i < 60; i++) {
-      const s = new THREE.Mesh(new THREE.SphereGeometry(0.12, 6, 4), new THREE.MeshBasicMaterial({ color: Palette.cream }));
-      const a = i * 2.39996;
-      const r = 30 + (i % 7) * 6;
-      s.position.set(Math.cos(a) * r, 4 + (i % 11) * 2.5, Math.sin(a) * r - 20);
-      this.scene.add(s);
-    }
-
-    // The deck is scaled down as the arena shrinks.
+    daylight(this.scene, { top: 0x0b0a2c, bottom: 0x24123f, clouds: 0, sun: [9, 13, 4], sunColor: 0xfff0dc, intensity: 3, reach: 13, fill: [0xa9b4ff, 0xd9568a, 0.7] });
+    this.buildSky();
     this.deck = new THREE.Group();
-    const top = toonMesh(new THREE.CylinderGeometry(1, 1, 0.6, 64), Palette.butter, { outline: 0.06 });
-    top.scale.set(RADIUS, 1, RADIUS);
-    top.position.y = -0.3;
-    const under = toonMesh(new THREE.ConeGeometry(1, 1, 64), Palette.lavender, { outline: 0.06 });
-    under.scale.set(RADIUS * 0.96, 5, RADIUS * 0.96);
-    under.rotation.x = Math.PI;
-    under.position.y = -3.1;
-    this.deck.add(top, under);
-    for (const [r, color] of [
-      [0.75, Palette.peach],
-      [0.45, Palette.rose],
-      [0.15, Palette.coral],
-    ] as const) {
-      const band = new THREE.Mesh(new THREE.RingGeometry(r * RADIUS - 0.25, r * RADIUS + 0.25, 64), new THREE.MeshBasicMaterial({ color }));
-      band.rotation.x = -Math.PI / 2;
-      band.position.y = 0.01;
-      this.deck.add(band);
-    }
-    // Hazard studs around the rim.
-    for (let i = 0; i < 24; i++) {
-      const a = (i / 24) * Math.PI * 2;
-      const stud = toonMesh(new THREE.SphereGeometry(0.22, 10, 6), i % 2 ? Palette.coral : Palette.cream, { outline: false });
-      stud.position.set(Math.cos(a) * (RADIUS - 0.25), 0.05, Math.sin(a) * (RADIUS - 0.25));
-      this.deck.add(stud);
-    }
+    this.deck.add(makeCorral(RADIUS));
     this.scene.add(this.deck);
+    this.smoke = new Burst(new THREE.IcosahedronGeometry(1, 1), toon(0xffffff, { roughness: 1 }), 170, -0.6, -Infinity, 2.2);
+    this.smoke.mesh.castShadow = false;
+    this.scene.add(this.smoke.mesh);
 
     ring(this.players, 5.5);
     for (const p of this.players) {
@@ -100,35 +77,49 @@ class RocketRodeo extends Minigame {
     this.camera.lookAt(0, 0, 0.5);
   }
 
-  /** A chunky toy rocket pointing along +Z, with a flame out the back. */
   private buildRocket(color: number): { mesh: THREE.Group; flame: THREE.Mesh } {
-    const g = new THREE.Group();
-    const body = toonMesh(new THREE.CylinderGeometry(0.42, 0.42, 1.8, 20), Palette.cream, { outline: 0.04 });
-    body.rotation.x = Math.PI / 2;
-    const nose = toonMesh(new THREE.ConeGeometry(0.42, 0.75, 20), color, { outline: 0.04 });
-    nose.rotation.x = Math.PI / 2;
-    nose.position.z = 1.27;
-    const stripe = toonMesh(new THREE.CylinderGeometry(0.44, 0.44, 0.25, 20), color, { outline: false });
-    stripe.rotation.x = Math.PI / 2;
-    stripe.position.z = -0.3;
-    g.add(body, nose, stripe);
-    for (let i = 0; i < 3; i++) {
-      const fin = toonMesh(new THREE.BoxGeometry(0.08, 0.5, 0.6), color, { outline: 0.03 });
-      const pivot = new THREE.Group();
-      fin.position.set(0, 0.5, 0);
-      pivot.add(fin);
-      pivot.rotation.z = (i / 3) * Math.PI * 2 + Math.PI;
-      pivot.position.z = -0.7;
-      g.add(pivot);
-    }
-    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1, 12), new THREE.MeshBasicMaterial({ color: 0xffa040 }));
+    const mesh = new THREE.Group();
+    const flame = makeFlame();
     flame.rotation.x = -Math.PI / 2;
-    flame.position.z = -1.35;
-    const core = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.6, 10), new THREE.MeshBasicMaterial({ color: Palette.butter }));
-    core.position.y = 0.15;
-    flame.add(core);
-    g.add(flame);
-    return { mesh: g, flame };
+    flame.position.z = FLAME_Z;
+    mesh.add(makeRocket(color), flame);
+    return { mesh, flame };
+  }
+
+  /** Stars, nebula haze, the ringed giant with its moon, and a slow asteroid belt. */
+  private buildSky(): void {
+    const stars = [new Drift(420, [-70, -75, -75], [70, 14, -18], [0, 0, 0], { color: 0xffffff, size: 0.34, sway: 0 }), new Drift(130, [-60, -65, -65], [60, 10, -14], [0, 0, 0], { color: 0xffd9a0, size: 0.75, glow: true, sway: 0 })];
+    for (const s of stars) this.scene.add(s.points);
+    ([[-34, -30, -40, 62, 0x7a2fb8], [30, -42, -34, 70, 0x1f58c8], [8, -30, -60, 50, 0xc83a7a], [-10, -55, -20, 60, 0x2a8fae]] as const).forEach(([x, y, z, size, color]) => {
+      const haze = glow(color, size, 0.3);
+      haze.position.set(x, y, z);
+      haze.renderOrder = -0.5;
+      this.scene.add(haze);
+    });
+    this.planet.scale.setScalar(17);
+    this.planet.position.set(-25, -36, -24);
+    this.planet.rotation.set(0.35, 0, 0.3);
+    const rings = makePlanetRings();
+    rings.scale.setScalar(17);
+    rings.position.copy(this.planet.position);
+    rings.rotation.set(0.35, 0, 0.3);
+    const moon = makeMoon();
+    moon.scale.setScalar(4);
+    moon.position.set(21, -17, -17);
+    this.scene.add(this.planet, rings, moon);
+    for (const o of [this.planet, moon]) o.castShadow = o.receiveShadow = false;
+    const r = dice(88);
+    [boulder(4, 0x6f6a9a), boulder(6, 0x86709c), boulder(9, 0x5f6a94)].forEach((rock, k) => {
+      const belt: Spot[] = Array.from({ length: 16 }, () => {
+        const a = r(0, Math.PI * 2);
+        const d = r(15, 25);
+        return { at: [Math.cos(a) * d, r(-14, -5), Math.sin(a) * d], ry: r(0, 6), tilt: [r(0, 6), r(0, 6)], s: r(0.3, 1.5) };
+      });
+      const m = scatter(rock, belt, false);
+      m.userData.speed = 0.018 + k * 0.009;
+      this.belts.push(m);
+      this.scene.add(m);
+    });
   }
 
   /** CPU: steer for a rival, but bail toward the middle when the edge looms. */
@@ -229,6 +220,7 @@ class RocketRodeo extends Minigame {
           a.vel.addScaledVector(n, -impulse * (1 - share) * 2);
           b.vel.addScaledVector(n, impulse * share * 2);
           this.game.audio.play('jump');
+          this.smoke.emit(a.mesh.position.clone().lerp(b.mesh.position, 0.5), 16, { color: [0xffe07a, 0xff9a3a, 0xffffff], speed: 6, size: 0.1, life: 0.45 });
         }
       }
     }
@@ -263,14 +255,37 @@ class RocketRodeo extends Minigame {
 
   animate(dt: number): void {
     super.animate(dt);
+    this.puff += dt;
+    const trail = this.puff > 0.05;
+    if (trail) this.puff = 0;
     for (const p of this.players) {
       const r = this.rockets.get(p)!;
       const size = (r.boost > 0 ? 1.8 : 1) * (0.85 + Math.sin(this.t * 40 + p.seat) * 0.15);
       r.flame.scale.set(1, size, 1);
-      r.flame.position.z = -0.9 - size * 0.5;
       r.flame.visible = p.alive;
-      if (p.alive) r.mesh.position.y = RIDE_Y + Math.sin(this.t * 6 + p.seat) * 0.06;
+      if (!p.alive) continue;
+      r.mesh.position.y = RIDE_Y + Math.sin(this.t * 6 + p.seat) * 0.06;
+      if (p.character.pose === 'idle') this.sit(p, r);
+      if (trail && r.vel.lengthSq() > 1) {
+        const back = new THREE.Vector3(0, 0, FLAME_Z - size).applyQuaternion(r.mesh.quaternion).add(r.mesh.position);
+        this.smoke.emit(back, r.boost > 0 ? 3 : 1, { color: r.boost > 0 ? [0xffd9a0, 0xff9a5a, 0xffffff] : [0xd8d4ee, 0xb9b4d6], speed: 0.6, size: 0.17, life: 0.8, spread: 0.1 });
+      }
     }
+    this.planet.rotation.y += dt * 0.03;
+    for (const b of this.belts) b.rotation.y += dt * (b.userData.speed as number);
+    this.smoke.update(dt);
+  }
+
+  /** Astride the saddle: knees out, one hand on the horn, the other waving for balance. */
+  private sit(p: MinigamePlayer, r: Rocket): void {
+    const { rig } = p.character;
+    p.character.position.y = r.mesh.position.y + 0.2;
+    rig.legL.rotation.set(-0.45, 0, -0.75);
+    rig.legR.rotation.set(-0.45, 0, 0.75);
+    if (rig.kneeL) rig.kneeL.rotation.x = 0.7;
+    if (rig.kneeR) rig.kneeR.rotation.x = 0.7;
+    rig.armL.rotation.set(-0.95, 0, 0.15);
+    rig.armR.rotation.set(0, 0, 2.1 + Math.sin(this.t * 7 + p.seat) * 0.35);
   }
 
   timeout(): number[] {
