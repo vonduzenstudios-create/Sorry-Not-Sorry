@@ -4,6 +4,7 @@ import type { Game } from '../core/game';
 import type { Button, Controller } from '../input/input';
 import { addLights } from '../render/environment';
 import { css } from '../render/palette';
+import { releaseScene } from '../render/release';
 import { toon } from '../render/toon';
 import { parseControls, roleIndex, type ControlEntry, type ControlRole } from './controls';
 import type { MinigameDef, MinigameMode, MinigamePlayer } from './types';
@@ -200,12 +201,7 @@ export class MinigamePreview {
   dispose(): void {
     if (this.game.renderer.inset?.scene === this.scene) this.game.renderer.inset = null;
     this.root.remove();
-    this.scene.traverse((o) => {
-      if (o instanceof THREE.Mesh) {
-        o.geometry.dispose();
-        for (const m of [o.material].flat()) m.dispose();
-      }
-    });
+    releaseScene(this.game.renderer.three, this.scene);
   }
 
   /** Choices: deterministic, driven by controller presses only. Call every frame. */

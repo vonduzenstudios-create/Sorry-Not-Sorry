@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { cachedModel, Model, type PartOptions } from '../render/model';
+import { keep } from '../render/release';
 import { ball, blend, block, carve, ellipsoid, inflate, limb, lock, mirror, overlap, plane, project, ringY, ripple, taper, type Sdf, type V3 } from '../render/sculpt';
 import { toon } from '../render/toon';
 import type { Rig } from './character';
@@ -75,7 +76,7 @@ export function faceDecal(key: string, form: Sdf, face: Face, center: V3, spanX 
       pos.setXYZ(i, from.x + dir.x * t, from.y + dir.y * t, from.z + dir.z * t);
     }
     geo.computeVertexNormals();
-    decals.set(key, geo);
+    decals.set(key, keep(geo));
   }
   const mat = toon(0xffffff, { map: face.texture, transparent: true, roughness });
   mat.depthWrite = false;

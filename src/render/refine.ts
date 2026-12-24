@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { keep } from './release';
 
 /*
  * Turns stock primitives into nicer ones: boxes and cylinders get bevelled
@@ -179,7 +180,7 @@ function build(geo: THREE.BufferGeometry): THREE.BufferGeometry | null {
   if (!out) {
     out = make();
     if (off.lengthSq() > 1e-8) out.translate(off.x, off.y, off.z);
-    shared.set(key, out);
+    shared.set(key, keep(out));
   }
   return out;
 }
