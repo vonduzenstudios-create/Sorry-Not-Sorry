@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { balloonTheme } from '../audio/songs/ropeBalloonThemes';
-import { makeCloud } from '../render/props';
-import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { css } from '../render/palette';
+import { toon } from '../render/toon';
 import { face, fall, knockOut, scorePanel, stick } from './common';
+import { balloonTail, bouncer, buildLagoon, miniBalloon, SKINS } from './sets/lagoon';
+import { Bits, scrap, tube } from './scenic';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 /** Radius of a floating platform balloon. */
@@ -24,11 +24,11 @@ const STOMP_HI = 3.4;
 const STOMP_REACH = 0.8;
 const NO_RESPAWN_AFTER = 22;
 const SEA_Y = -5;
-const COLORS = [Palette.rose, Palette.sky, Palette.butter, Palette.mint, Palette.lavender, Palette.peach];
 
 interface Platform {
   mesh: THREE.Mesh;
   knot: THREE.Mesh;
+  color: number;
   spot: number;
   hp: number;
   /** Grows in from 0 after a respawn; can't be landed on until it's big. */
@@ -37,12 +37,6 @@ interface Platform {
   respawn: number;
   alive: boolean;
   squash: number;
-}
-
-interface Scrap {
-  mesh: THREE.Mesh;
-  vel: THREE.Vector3;
-  life: number;
 }
 
 /** Landing spots: a hex of seven plus a looser outer ring. */
@@ -64,21 +58,16 @@ const SPOTS: [number, number, number][] = [
 class BalloonBounce extends Minigame {
   readonly timeLimit = 45;
   private platforms: Platform[] = [];
-  private scraps: Scrap[] = [];
-  private clouds: THREE.Group[] = [];
+  private scraps!: Bits;
+  private puffs!: Bits;
+  private scenery!: (t: number) => void;
   private clock = 0;
   private board!: HTMLDivElement;
 
   protected setup(): void {
-    arenaBasics(this.scene, [0x8ec9ff, 0xffe4f2], 0x7cc8ec, SEA_Y);
-    for (let i = 0; i < 7; i++) {
-      // Drifting below the arena, to sell the height.
-      const cloud = makeCloud(1 + (i % 3) * 0.3);
-      const a = i * 0.9 + 0.4;
-      cloud.position.set(Math.cos(a) * 11, SEA_Y + 1.2 + (i % 2) * 0.6, Math.sin(a) * 9 - 2);
-      this.clouds.push(cloud);
-      this.scene.add(cloud);
-    }
+    this.scenery = buildLagoon(this.scene, SEA_Y);
+    this.scraps = new Bits(this.scene, 160, { geo: scrap() });
+    this.puffs = new Bits(this.scene, 60, { glow: 1.6, gravity: 3 });
 
     const start = this.players.length > 2 ? [1, 2, 4, 5] : [0, 3];
     // The inner hex plus every other outer spot to begin.
@@ -108,16 +97,11 @@ class BalloonBounce extends Minigame {
   }
 
   private makePlatform(spot: number): Platform {
-    const color = COLORS[spot % COLORS.length];
-    const mesh = toonMesh(new THREE.SphereGeometry(R, 28, 20), color, { outline: 0.04 });
-    const knot = toonMesh(new THREE.ConeGeometry(0.16, 0.3, 8), color, { outline: 0.02 });
-    knot.rotation.x = Math.PI;
-    const shine = toonMesh(new THREE.SphereGeometry(0.22, 10, 8), Palette.cream, { outline: false });
-    shine.position.set(-0.45, 0.6, 0.65);
-    shine.scale.set(1, 1.5, 0.6);
-    mesh.add(shine);
+    const color = SKINS[spot % SKINS.length];
+    const mesh = bouncer(R, color);
+    const knot = balloonTail(color);
     this.scene.add(mesh, knot);
-    const pl: Platform = { mesh, knot, spot, hp: HP, grow: 1, respawn: 0, alive: true, squash: 0 };
+    const pl: Platform = { mesh, knot, color, spot, hp: HP, grow: 1, respawn: 0, alive: true, squash: 0 };
     this.place(pl);
     return pl;
   }
@@ -151,13 +135,9 @@ class BalloonBounce extends Minigame {
       const one = new THREE.Group();
       const x = (i - 1) * 0.36;
       const y = 2.75 + (i === 1 ? 0.25 : 0);
-      const ball = toonMesh(new THREE.SphereGeometry(0.3, 16, 12), color, { outline: 0.02 });
-      ball.scale.y = 1.15;
+      const ball = miniBalloon(color);
       ball.position.set(x, y, -0.25);
-      const len = y - 1.3;
-      const string = toonMesh(new THREE.CylinderGeometry(0.015, 0.015, len, 4), Palette.ink, { outline: false });
-      string.position.set(x / 2, 1.3 + len / 2, -0.25);
-      string.rotation.z = -Math.atan2(x, len) * 0.5;
+      const string = new THREE.Mesh(tube([[0, 1.3, -0.25], [x * 0.2, 1.7, -0.33], [x * 0.75, 2.05, -0.2], [x, y - 0.4, -0.25]], 0.014, 20, 6), toon(0xfff0d2));
       one.add(ball, string);
       bunch.add(one);
     }
@@ -175,13 +155,8 @@ class BalloonBounce extends Minigame {
   }
 
   private burst(at: THREE.Vector3, color: number, count: number): void {
-    // Visual only, so Math.random is fine here.
-    for (let i = 0; i < count; i++) {
-      const mesh = toonMesh(new THREE.TetrahedronGeometry(0.16), color, { outline: false });
-      mesh.position.copy(at);
-      this.scene.add(mesh);
-      this.scraps.push({ mesh, vel: new THREE.Vector3((Math.random() - 0.5) * 8, Math.random() * 5 + 1, (Math.random() - 0.5) * 8), life: 1.2 });
-    }
+    this.scraps.burst(at, [color, color, 0xfff0d2], count * 2, { speed: 6, sphere: true, size: 0.17, life: 1.3 });
+    this.puffs.burst(at, [0xffffff, 0xffe0a0], count, { speed: 7, sphere: true, size: 0.06, life: 0.4 });
   }
 
   private popPlatform(pl: Platform): void {
@@ -189,7 +164,7 @@ class BalloonBounce extends Minigame {
     pl.mesh.visible = false;
     pl.knot.visible = false;
     pl.respawn = this.clock < NO_RESPAWN_AFTER ? 1.2 + this.game.rng.next() * 1.2 : -1;
-    this.burst(pl.mesh.position, (pl.mesh.material as THREE.MeshStandardMaterial).color.getHex(), 10);
+    this.burst(pl.mesh.position, pl.color, 10);
     this.game.audio.play('pop');
   }
 
@@ -409,16 +384,9 @@ class BalloonBounce extends Minigame {
       const bunch = p.data.bunch as THREE.Group | undefined;
       if (bunch) bunch.children.forEach((b, i) => (b.rotation.z = Math.sin(this.t * 2 + i + p.seat) * 0.08));
     }
-    for (const [i, cloud] of this.clouds.entries()) cloud.position.x += Math.sin(this.t * 0.2 + i) * dt * 0.3;
-    this.scraps = this.scraps.filter((s) => {
-      s.life -= dt;
-      s.vel.y -= 14 * dt;
-      s.mesh.position.addScaledVector(s.vel, dt);
-      s.mesh.rotation.x += dt * 8;
-      if (s.life > 0) return true;
-      this.scene.remove(s.mesh);
-      return false;
-    });
+    this.scenery(this.t);
+    this.scraps.update(dt);
+    this.puffs.update(dt);
   }
 
   protected standing(p: MinigamePlayer): number | number[] {
