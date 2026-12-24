@@ -166,8 +166,8 @@ function pail(accent: number): THREE.Mesh {
 }
 
 /** Weathered marker, facing +Z, about 1.1 tall. */
-function headstone(kind: number, color: number): THREE.Mesh {
-  return cachedModel(`grave-stone:${kind}:${color}`, () => {
+function headstone(kind: number, color: number, cell = 0.045): THREE.Mesh {
+  return cachedModel(`grave-stone:${kind}:${color}:${cell}`, () => {
     const m = new Model();
     const rand = seeded(kind * 13 + 7);
     let form: Sdf;
@@ -181,7 +181,7 @@ function headstone(kind: number, color: number): THREE.Mesh {
     const cut: Sdf = kind === 0 ? carve(0.005, limb([0, 0.82, front - 0.02], [0, 0.82, 1], 0.14), limb([0.075, 0.86, 0], [0.075, 0.86, 1], 0.12)) : kind === 1 ? blend(0.01, ...[-0.16, 0, 0.16].map((x) => limb([x - 0.05, 0.72 + x * 0.3, front], [x + 0.05, 0.8 + x * 0.3, front], 0.025))) : limb([0, 0.62, front], [0, 0.82, front - 0.04], 0.035);
     const lines = [0.36, 0.47].map((y) => limb([-0.2, y, front + 0.01], [0.2, y, front + 0.01], 0.02));
     m.sculpt(ripple(carve(0.012, form, cut, ...lines, ...chips), (x, y, z) => (fbm2(x * 4 + z * 3, y * 4) - 0.5) * 0.03), color, {
-      cell: 0.045,
+      cell,
       min: [-0.55, -0.02, -0.4],
       max: [0.55, 1.65, 0.4],
       finish: 'stone',
@@ -464,7 +464,7 @@ class GraveyardShift extends Minigame {
     const old: Placement[][] = [[], [], [], []];
     const clear = (x: number, z: number) => (Math.abs(x) > FENCE_X + 1 || Math.abs(z) > FENCE_Z + 1) && !(Math.abs(x) < 3.6 && z < 0 && z > -14) && !(Math.abs(z) < 1.5);
     for (const [x, z, r] of scatterRing(23, 42, 11, 24, (x, z) => clear(x, z) && z < 10)) old[Math.floor(r() * 4)].push({ at: [x, height(x, z) - 0.1, z], scale: 0.9 + r() * 0.5, rot: [(r() - 0.5) * 0.3, (r() - 0.5) * 0.7, (r() - 0.5) * 0.3] });
-    old.forEach((list, k) => this.scene.add(copies(headstone(k, STONES[k % 3]), list)));
+    old.forEach((list, k) => this.scene.add(copies(headstone(k, STONES[k % 3], 0.07), list)));
 
     const trees: Placement[][] = [[], []];
     ([[-13.4, -7.6, 1.35, 0.4], [13.6, -8.2, 1.5, 2.6], [-14.8, 1.6, 1.2, 4], [15.2, 2.8, 1.2, 1.2], [-6.6, -13.6, 1.5, 3], [7.4, -14, 1.4, 5.2], [20, -16, 1.7, 0.6], [-21, -15, 1.8, 2]] as const).forEach(([x, z, s, turn], i) => trees[i % 2].push({ at: [x, height(x, z) - 0.1, z], scale: s, turn }));

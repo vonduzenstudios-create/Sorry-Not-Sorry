@@ -327,7 +327,7 @@ class ChompChase extends Minigame {
 
     // Forest wall behind the pond, thinning out toward the camera.
     const trees: Placement[][] = [[], [], []];
-    for (const [x, z, r] of scatterRing(4, 28, 16, 28, (x, z) => z < 3 && z > -28 && (Math.abs(x) > 14 || z < -14))) {
+    for (const [x, z, r] of scatterRing(4, 22, 16, 28, (x, z) => z < 3 && z > -28 && (Math.abs(x) > 14 || z < -14))) {
       trees[Math.floor(r() * 3)].push({ at: [x, height(x, z) - 0.1, z], scale: 1.15 + r() * 0.8, turn: r() * 6.3 });
     }
     const pal: [number, number, number][] = [[0x1b4f2a, 0x38802f, 0x9cc63c], [0x1f5634, 0x2f7a3e, 0x74b545], [0x3a5a20, 0x6a8f2a, 0xc9cf4a]];
@@ -340,13 +340,15 @@ class ChompChase extends Minigame {
       const r = ARENA_R + 0.2 + noise2(i * 1.7, 2) * 0.35;
       rim.push({ at: [Math.cos(a) * r, -0.08, Math.sin(a) * r], scale: 0.15 + noise2(i * 3.1, 9) * 0.17, turn: i * 2.1 });
     }
-    this.scene.add(copies(boulder(0, 0x9a948c, 0x5f8f38), rim));
+    const edging = copies(boulder(0, 0x9a948c, 0x5f8f38), rim);
+    edging.castShadow = false;
+    this.scene.add(edging);
     const rocks: Placement[] = scatterRing(9, 34, 9.6, 17, (x, z) => z < 9 || Math.abs(x) > 6).map(([x, z, r]) => ({ at: [x, height(x, z) - 0.25, z], scale: 0.35 + r() * 0.75, turn: r() * 6 }));
     this.scene.add(copies(boulder(1, 0x837f86, 0x4f8433), rocks));
 
     const clear = (x: number, z: number) => PILLARS.every(([px, pz]) => Math.hypot(x - px, z - pz) > 0.95);
     const tufts: Placement[] = scatterRing(12, 900, 2, 8.9, (x, z) => clear(x, z) && noise2(x * 0.7, z * 0.7) < 0.5 + (Math.hypot(x, z) - 6.5) * 0.18).map(([x, z, r]) => ({ at: [x, -0.02, z], scale: 0.35 + r() * 0.45, turn: r() * 6 }));
-    for (const [x, z, r] of scatterRing(13, 1200, 13.6, 25, (_x, z) => z < 12)) tufts.push({ at: [x, height(x, z) - 0.04, z], scale: 0.9 + r() * 1.1, turn: r() * 6 });
+    for (const [x, z, r] of scatterRing(13, 900, 13.6, 25, (_x, z) => z < 12)) tufts.push({ at: [x, height(x, z) - 0.04, z], scale: 0.9 + r() * 1.1, turn: r() * 6 });
     this.scene.add(grass(tufts, 0x2f6a24, 0x8fb83e));
     const reeds: Placement[] = [...scatterRing(15, 240, 9.3, 10.1), ...scatterRing(16, 260, 13, 14.4)].map(([x, z, r]) => ({ at: [x, height(x, z) - 0.05, z], scale: [1.3, 2.2 + r() * 1.6, 1.3], turn: r() * 6 }));
     this.scene.add(grass(reeds, 0x2f6a35, 0xb9c65a));

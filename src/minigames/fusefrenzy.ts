@@ -4,6 +4,7 @@ import { fuseTheme } from '../audio/songs/fuseStompThemes';
 import { glowSprite } from '../board/decor';
 import { cachedModel, Model, modelMesh } from '../render/model';
 import { bevelBox } from '../render/refine';
+import { keep } from '../render/release';
 import { face, fall, knockOut, moveAnim, ring, separate, stick } from './common';
 import { blast, boulder, Bursts, copies, fbm2, flame, lamp, landscape, lavaFall, lavaSheet, motes, noise2, type Placement, scatterRing, sceneryClock, setBlast, setMood, smooth, tint } from './scenery';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
@@ -125,7 +126,7 @@ function makeBomb(color: number): THREE.Group {
   g.add(pot, spark);
   return g;
 }
-const sparkGeo = new THREE.OctahedronGeometry(0.07, 0);
+const sparkGeo = keep(new THREE.OctahedronGeometry(0.07, 0));
 const sparkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 2.6, 1) });
 
 /** Six-sided basalt columns, 1 tall and 1 across. */
@@ -134,11 +135,11 @@ function basalt(): THREE.Mesh {
 }
 
 /** Dashed warning ring as wide as a blast. */
-const warnGeo = (() => {
+const warnGeo = keep((() => {
   const parts: THREE.BufferGeometry[] = [new THREE.RingGeometry(BLAST * 0.95, BLAST, 64)];
   for (let i = 0; i < 16; i++) parts.push(new THREE.RingGeometry(BLAST * 0.8, BLAST * 0.9, 6, 1, (i / 16) * Math.PI * 2, 0.24));
   return mergeGeometries(parts);
-})();
+})());
 
 function bevelHex(): THREE.BufferGeometry {
   const pts = [[0, 0.5], [0.42, 0.5], [0.47, 0.485], [0.5, 0.46], [0.5, -0.28], [0.5, -0.5], [0, -0.5]].reverse().map(([x, y]) => new THREE.Vector2(x, y));

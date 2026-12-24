@@ -4,6 +4,7 @@ import { glowSprite } from '../board/decor';
 import { cachedModel, Model } from '../render/model';
 import { bevelBox, bevelCylinder } from '../render/refine';
 import { ball, blend, carve, ellipsoid, limb, lock, overlap, plane, ripple } from '../render/sculpt';
+import { keep } from '../render/release';
 import { mixedSurface } from '../render/toon';
 import { face, moveAnim, scorePanel, separate, stick } from './common';
 import { bead, Bursts, copies, fbm2, flame, lamp, motes, noise2, type Placement, ropeGeometry, sag, sceneryClock, setMood, smooth, strut, tint, weather } from './scenery';
@@ -59,10 +60,10 @@ const beamMat = new THREE.ShaderMaterial({
   blending: THREE.AdditiveBlending,
   side: THREE.DoubleSide,
 });
-const boltGeo = new THREE.IcosahedronGeometry(0.16, 1);
+const boltGeo = keep(new THREE.IcosahedronGeometry(0.16, 1));
 const boltMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 3.4, 4.2) });
 /** Splat of ectoplasm: a lobed puddle with a few stray drops. */
-const dripGeo = (() => {
+const dripGeo = keep((() => {
   const blob = (x: number, y: number, r: number, lobes: number) => {
     const s = new THREE.Shape();
     const n = 40;
@@ -74,7 +75,7 @@ const dripGeo = (() => {
     return s;
   };
   return new THREE.ShapeGeometry([blob(0, 0, 0.3, 7), blob(0.34, 0.12, 0.06, 0), blob(-0.28, 0.24, 0.045, 0), blob(-0.12, -0.36, 0.05, 0)]);
-})();
+})());
 const BRASS = { metalness: 0.75, roughness: 0.28, glow: 0.03 } as const;
 const OAK = 0x5a321f;
 
