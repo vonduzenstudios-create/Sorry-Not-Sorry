@@ -1,585 +1,318 @@
 import * as THREE from 'three';
 import { Palette } from '../render/palette';
-import { toon, toonMesh } from '../render/toon';
-import { glowSprite } from './decor';
-import { box, cyl, live, put } from './westernProps';
+import { cachedModel, Model } from '../render/model';
+import { bevelBox, bevelCylinder } from '../render/refine';
+import { ball, blend, carve, ellipsoid, limb, lock, mirror, taper, type Sdf, type V3 } from '../render/sculpt';
+import { glowSprite, seeded } from './decor';
+import { blade, sweep } from './jungleFlora';
 
-/*
- * Set pieces for the Jade Temple. Builders return groups facing +z (toward
- * the board camera). Anything that animates is tagged `live` and handed back
- * through the return value or `userData`; the rest gets baked by the board.
- */
+/* The explorers' camp, fire, and the animals of the Jade Temple. */
 
-export const STONE = 0xd6cfb8;
-export const STONE_MID = 0xc4bca2;
-export const STONE_DARK = 0xa89f88;
-export const MOSS = 0x93d79a;
-export const MOSS_DARK = 0x6fc489;
-export const LEAF = 0x6cc98a;
-export const LEAF_LIGHT = 0x9fe3a8;
-export const JADE = 0x5fe0b8;
-export const BARK = 0xb98a62;
-export const BARK_DARK = 0x8a6448;
-export const EARTH = 0xd8b88c;
-export const CLAY = 0xe8a080;
-export const ROPE = 0xe6cf9a;
+const WOOD = { finish: 'wood' } as const;
+const CLOTH = { finish: 'fabric' } as const;
 
-const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+// ------------------------------------------------------------------ fire
 
-/** Thin moss cap that sits on top of a stone surface. */
-function mossPad(w: number, d: number, color = MOSS): THREE.Mesh {
-  return box(w, 0.08, d, color, 0.012);
+/** Living flame: nested teardrops, hot enough to bloom. Scale and spin it to flicker. */
+export function flame(size = 1): THREE.Group {
+  const g = new THREE.Group();
+  const drop = [[0, 0], [0.55, 0.12], [0.8, 0.42], [0.62, 0.85], [0.3, 1.35], [0.08, 1.85], [0, 2]].map(([x, y]) => new THREE.Vector2(x, y));
+  const shape = new THREE.LatheGeometry(new THREE.SplineCurve(drop).getPoints(18).map((p) => p.setX(Math.max(0, p.x))), 20);
+  ([[[2.3, 0.3, 0.02], 0.3, 0.42], [[2.8, 1, 0.05], 0.21, 0.31], [[3, 2.2, 0.55], 0.11, 0.19]] as [[number, number, number], number, number][]).forEach(([rgb, s, h], i) => {
+    const m = new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ color: new THREE.Color(...rgb), transparent: true, opacity: 0.88, depthWrite: false }));
+    m.scale.set(s * size, h * size, s * size);
+    // The hot core shows through the outer tongues.
+    m.renderOrder = 3 + i;
+    g.add(m);
+  });
+  return g;
 }
 
-/** A hanging vine: a few kinked segments with leaves along it. */
-export function vine(len: number, seed = 0): THREE.Group {
-  const g = new THREE.Group();
-  len = Math.max(0.4, len);
-  seed = Math.abs(seed);
-  const segs = Math.max(2, Math.round(len / 0.6));
-  const step = len / segs;
-  let x = 0;
-  for (let i = 0; i < segs; i++) {
-    const nx = Math.sin(seed * 3.1 + i * 1.7) * 0.08;
-    const s = put(g, cyl(0.035, 0.035, step, MOSS_DARK, 5, false), (x + nx) / 2, -step * (i + 0.5), 0);
-    s.rotation.z = (nx - x) / step;
-    x = nx;
-    if (i % 2 === (seed & 1)) {
-      const leaf = put(g, toonMesh(new THREE.SphereGeometry(0.12, 6, 4), i % 3 ? MOSS : LEAF_LIGHT, { outline: 0.01 }), x + 0.08, -step * (i + 0.6), 0.04);
-      leaf.scale.set(1, 0.45, 0.7);
-      leaf.rotation.z = 0.6;
+export function fireGlow(size: number): THREE.Sprite {
+  return glowSprite(0xff6a18, size, 0.3);
+}
+
+// ------------------------------------------------------------------ camp
+
+/** Canvas ridge tent with the flaps tied back. */
+export function tent(color: number, stripe: number): THREE.Mesh {
+  return cachedModel(`jungle:tent:${color}`, () => {
+    const m = new Model();
+    const [L, W, H] = [2.9, 2.6, 1.95];
+    const nu = 26;
+    const nv = 40;
+    const sheet = (inset: number, color2: number, inside: boolean) => {
+      const pos: number[] = [];
+      const idx: number[] = [];
+      for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
+        const z = (i / nu - 0.5) * L;
+        const v = (j / nv) * 2 - 1;
+        // The ridge sags between the poles and the sides belly inward.
+        const ridge = H - 0.13 * (1 - (2 * z / L) ** 2) - inset;
+        const y = ridge * (1 - Math.abs(v)) ** 1.12 + Math.sin(z * 8 + v * 3) * 0.012;
+        const flare = 1 + 0.05 * Math.sin(z * 4.3) * Math.abs(v);
+        pos.push(v * (W / 2 - inset) * flare, Math.max(0.015, y), z);
+        if (i < nu && j < nv) {
+          const a = i * (nv + 1) + j;
+          const f = [a, a + nv + 1, a + 1, a + 1, a + nv + 1, a + nv + 2];
+          idx.push(...(inside ? f.reverse() : f));
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      const alt = new THREE.Color(stripe);
+      m.add(g, color2, { ...CLOTH, paint: (c, _x, _y, z) => void (!inside && Math.abs((((z + 5) * 1.24) % 1) - 0.5) < 0.16 && c.copy(alt)) });
+    };
+    sheet(0, color, false);
+    sheet(0.045, new THREE.Color(color).multiplyScalar(0.45).getHex(), true);
+    // Rolled-back flaps, poles, guy ropes and pegs.
+    for (const s of [-1, 1]) {
+      m.add(sweep([[s * 0.1, 1.72, 1.47], [s * 0.62, 1.05, 1.52], [s * 1.0, 0.42, 1.5], [s * 1.24, 0.06, 1.47]], (t) => 0.07 + 0.045 * Math.sin(t * Math.PI), 18, 10), color, CLOTH);
+      m.add(new THREE.TorusGeometry(0.11, 0.022, 8, 18), 0xe8c88a, { at: [s * 0.72, 0.9, 1.52], rot: [0, Math.PI / 2, 0.8] });
+      m.add(sweep([[0, 1.95, s * 1.42], [0, 1.0, s * 2.1], [0, 0.04, s * 2.75]], () => 0.014, 8, 6), 0xe8d6a8, CLOTH);
+      m.add(bevelCylinder(0.03, 0.02, 0.24, 8, 0.008, 1), 0x7a5232, { ...WOOD, at: [0, 0.06, s * 2.75], rot: [s * 0.4, 0, 0] });
+      m.add(bevelCylinder(0.045, 0.05, 2.15, 14, 0.015), 0x8a5f3a, { ...WOOD, at: [0, 1.06, s * 1.42] });
+      m.add(new THREE.SphereGeometry(0.07, 16, 12), 0xd9a23c, { at: [0, 2.16, s * 1.42], finish: 'metal' });
     }
-  }
-  return g;
+    // Bedroll and a lamp inside.
+    m.add(bevelBox(0.8, 0.14, 1.7, 0.06, 2), 0x35607a, { ...CLOTH, at: [-0.45, 0.09, 0.2] });
+    m.add(bevelBox(0.6, 0.18, 0.4, 0.08, 3), 0xf2e2c2, { ...CLOTH, at: [-0.45, 0.22, -0.45] });
+    m.add(new THREE.SphereGeometry(0.1, 18, 12), 0xffc76b, { at: [0.35, 0.2, 0.8], glow: 2 });
+    return m;
+  });
 }
 
-/* ------------------------------------------------------------------ */
-/* The temple                                                          */
-/* ------------------------------------------------------------------ */
-
-export interface Pyramid {
-  group: THREE.Group;
-  idol: THREE.Object3D;
-  glows: THREE.Sprite[];
-  flames: THREE.Object3D[];
-  /** Height of the top platform. */
-  top: number;
+/** Slatted crate with iron corners. */
+export function crate(): Model {
+  const m = new Model();
+  m.add(bevelBox(0.64, 0.64, 0.64, 0.02, 1), 0x6a4528, { ...WOOD, at: [0, 0.34, 0] });
+  for (const yaw of [0, 1, 2, 3]) {
+    const a = (yaw * Math.PI) / 2;
+    const at = (x: number, y: number, z: number): V3 => [Math.cos(a) * x + Math.sin(a) * z, y, -Math.sin(a) * x + Math.cos(a) * z];
+    for (let i = 0; i < 4; i++) m.add(bevelBox(0.66, 0.145, 0.05, 0.015, 1), i % 2 ? 0xb07a45 : 0xc08a52, { ...WOOD, grain: 'x', at: at(0, 0.1 + i * 0.16, 0.335), rot: [0, a, 0] });
+    for (const x of [-0.3, 0.3]) m.add(bevelBox(0.1, 0.68, 0.04, 0.015, 1), 0x8a5a32, { ...WOOD, at: at(x, 0.34, 0.375), rot: [0, a, 0] });
+  }
+  for (let i = 0; i < 4; i++) m.add(bevelBox(0.7, 0.05, 0.16, 0.015, 1), 0xb98249, { ...WOOD, grain: 'x', at: [0, 0.68, -0.26 + i * 0.175] });
+  return m;
 }
 
-/** The great stepped pyramid: five tiers, a front stair, a shrine and the jade idol. */
-export function pyramid(): Pyramid {
-  const g = new THREE.Group();
-  const tiers = 5;
-  const tierH = 1.25;
-  const w0 = 12;
-  const d0 = 10;
-  const shades = [STONE, STONE_MID, STONE, STONE_MID, STONE];
-  for (let i = 0; i < tiers; i++) {
-    const w = w0 - i * 2;
-    const d = d0 - i * 1.7;
-    const y = i * tierH;
-    put(g, box(w, tierH, d, shades[i], 0.05), 0, y + tierH / 2, 0);
-    // A carved band along each tier's face.
-    put(g, box(w + 0.06, 0.22, d + 0.06, i % 2 ? CLAY : 0xe8c890, false), 0, y + tierH * 0.72, 0);
-    // Moss creeping over the tier's ledge.
-    for (let k = 0; k < 3; k++) {
-      const mx = ((k - 1) * w) / 3.4 + Math.sin(i * 7 + k) * 0.6;
-      put(g, mossPad(1.2 + ((i + k) % 3) * 0.5, 0.7, (i + k) % 2 ? MOSS : MOSS_DARK), mx, y + tierH + 0.03, d / 2 - 0.55 - ((k + i) % 2) * 0.3);
-    }
-    // Vines spilling down the front and sides.
-    for (const vx of [-w / 2 + 0.6, w / 2 - 0.9]) {
-      put(g, vine(tierH * (0.6 + (Math.abs(i * 3 + Math.round(vx)) % 3) * 0.3), i + Math.round(vx)), vx, y + tierH, d / 2 + 0.03);
-    }
-    put(g, vine(tierH * 0.8, i + 9), -w / 2 - 0.03, y + tierH, d * 0.2, Math.PI / 2);
-    put(g, vine(tierH * 0.9, i + 4), w / 2 + 0.03, y + tierH, -d * 0.15, -Math.PI / 2);
-  }
-  const top = tiers * tierH;
-
-  // Front stair from the plaza to the top platform.
-  const stairW = 3;
-  const steps = 15;
-  const run = (d0 / 2 - (d0 - (tiers - 1) * 1.7) / 2) + 1.2;
-  for (let i = 0; i < steps; i++) {
-    const h = ((i + 1) / steps) * top;
-    const z = d0 / 2 + 1.2 - (i / steps) * run;
-    put(g, box(stairW, h, run / steps + 0.02, i % 2 ? STONE : 0xe2dcc8, 0.02), 0, h / 2, z - run / steps / 2);
-  }
-  // Stair-side balustrades with serpent-head caps.
-  for (const side of [-1, 1]) {
-    const rail = put(g, box(0.5, 0.5, Math.hypot(run, top) + 0.3, STONE_DARK, 0.03), side * (stairW / 2 + 0.25), top / 2 + 0.2, d0 / 2 + 1.2 - run / 2);
-    rail.rotation.x = Math.atan2(top, run);
-    const head = put(g, new THREE.Group(), side * (stairW / 2 + 0.25), 0.45, d0 / 2 + 1.5);
-    put(head, box(0.7, 0.7, 0.9, JADE, 0.03), 0, 0, 0);
-    put(head, box(0.72, 0.18, 0.5, 0x3fb890, 0.02), 0, -0.18, 0.25);
-    for (const ex of [-0.22, 0.22]) put(head, box(0.14, 0.14, 0.05, Palette.ink, false), ex, 0.15, 0.46);
-    put(head, box(0.12, 0.25, 0.04, Palette.coral, false), 0, -0.4, 0.43);
-  }
-
-  // The shrine on top.
-  const shrine = put(g, new THREE.Group(), 0, top, -0.4);
-  put(shrine, box(4.2, 2.2, 3.2, STONE_MID, 0.04), 0, 1.1, 0);
-  put(shrine, box(4.6, 0.4, 3.6, CLAY, 0.04), 0, 2.4, 0);
-  put(shrine, box(3.6, 0.6, 2.8, STONE, 0.04), 0, 2.9, 0);
-  put(shrine, box(2.2, 0.5, 1.6, JADE, 0.03), 0, 3.45, 0);
-  // Roof comb with notches.
-  for (let i = 0; i < 5; i++) put(shrine, box(0.4, 0.7, 0.3, i % 2 ? STONE : STONE_MID, 0.02), -1.6 + i * 0.8, 4.0, 0);
-  put(shrine, box(1.5, 1.6, 0.1, 0x4a4060, false), 0, 0.8, 1.6);
-  for (const x of [-1.2, 1.2]) put(shrine, box(0.5, 2.2, 0.3, STONE, 0.02), x, 1.1, 1.62);
-  put(shrine, vine(1.4, 3), -1.9, 2.2, 1.62);
-  put(shrine, vine(1.1, 6), 1.7, 2.2, 1.62);
-
-  // The jade idol sits in the doorway, glowing.
-  const idol = live(new THREE.Group());
-  put(shrine, idol, 0, 0.1, 1.2);
-  put(idol, box(0.7, 0.2, 0.5, STONE_DARK, 0.015), 0, 0.1, 0);
-  const idolMat = toon(JADE, { emissive: 0x1a6050 });
-  const body = put(idol, new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.55, 0.36), idolMat), 0, 0.48, 0);
-  const head = put(idol, new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.48, 0.42), idolMat), 0, 0.98, 0);
-  for (const m of [body, head]) m.castShadow = true;
-  for (const ex of [-0.14, 0.14]) put(idol, new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 0.02), new THREE.MeshBasicMaterial({ color: 0xfff6a8 })), ex, 1.02, 0.22);
-  put(idol, new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.12, 0.12), idolMat), 0, 1.28, 0);
-  const glows: THREE.Sprite[] = [];
-  const glow = live(glowSprite(0x7fffd0, 3.2, 0.7));
-  put(shrine, glow, 0, 1.1, 1.4);
-  glows.push(glow);
-
-  // Fire bowls flanking the stair base and the shrine.
-  const flames: THREE.Object3D[] = [];
-  const bowls: [number, number, number, number][] = [
-    [-2.6, 0, d0 / 2 + 1.7, 1],
-    [2.6, 0, d0 / 2 + 1.7, 1],
-    [-2.5, top, 1.3, 0.8],
-    [2.5, top, 1.3, 0.8],
-  ];
-  for (const [x, y, z, s] of bowls) {
-    const b = fireBowl();
-    b.group.scale.setScalar(s);
-    put(g, b.group, x, y, z);
-    flames.push(b.flame);
-    glows.push(b.glow);
-  }
-  return { group: g, idol, glows, flames, top };
+/** Trestle table with a chart, a compass, books and a lantern. */
+export function mapTable(): Model {
+  const m = new Model();
+  for (let i = 0; i < 5; i++) m.add(bevelBox(1.75, 0.07, 0.2, 0.02, 1), i % 2 ? 0xb07a45 : 0xa06c3a, { ...WOOD, grain: 'x', at: [0, 0.84, -0.42 + i * 0.21] });
+  for (const x of [-0.68, 0.68]) for (const s of [-1, 1]) m.add(bevelBox(0.08, 0.98, 0.08, 0.02, 1), 0x7a5232, { ...WOOD, at: [x, 0.42, 0], rot: [s * 0.45, 0, 0] });
+  m.add(bevelBox(1.12, 0.014, 0.72, 0.006, 1), 0xf0dcae, { at: [0.12, 0.886, 0.03], rot: [0, 0.12, 0], roughness: 0.9 });
+  m.add(new THREE.CapsuleGeometry(0.035, 0.66, 6, 14), 0xe6cf98, { at: [0.69, 0.91, -0.04], rot: [Math.PI / 2, 0, -0.12] });
+  // Inked river and an X.
+  m.add(sweep([[-0.3, 0.9, -0.2], [-0.05, 0.9, 0.02], [0.18, 0.9, -0.08], [0.4, 0.9, 0.2]], () => 0.013, 20, 6), 0x2f8a94);
+  for (const r of [0.7, -0.7]) m.add(bevelBox(0.2, 0.014, 0.045, 0.006, 1), 0xd23a2c, { at: [0.36, 0.898, -0.12], rot: [0, r, 0] });
+  m.add(bevelCylinder(0.09, 0.09, 0.05, 28, 0.015), 0xd9a23c, { at: [-0.22, 0.92, 0.26], finish: 'metal' });
+  for (let i = 0; i < 3; i++) m.add(bevelBox(0.34, 0.075, 0.25, 0.015, 1), [0x8e2f3c, 0x2c5f6e, 0xb8892f][i], { ...CLOTH, at: [-0.63, 0.92 + i * 0.078, -0.22], rot: [0, i * 0.3 - 0.2, 0] });
+  lantern(m, [-0.62, 0.88, 0.25], 1);
+  return m;
 }
 
-/** Stone brazier on a short pillar. */
-export function fireBowl(): { group: THREE.Group; flame: THREE.Object3D; glow: THREE.Sprite } {
-  const g = new THREE.Group();
-  put(g, box(0.5, 0.9, 0.5, STONE_DARK, 0.02), 0, 0.45, 0);
-  put(g, cyl(0.42, 0.24, 0.32, STONE, 8, 0.02), 0, 1.06, 0);
-  const flame = live(new THREE.Group());
-  put(g, flame, 0, 1.2, 0);
-  for (const [c, s, y] of [
-    [0xff8a4a, 0.3, 0.28],
-    [0xffd23f, 0.18, 0.26],
-  ] as const) {
-    const f = put(flame, new THREE.Mesh(new THREE.ConeGeometry(s, s * 3, 6), toon(c, { emissive: c })), 0, y, 0);
-    f.castShadow = false;
-  }
-  const glow = live(glowSprite(0xffa050, 2.2, 0.55));
-  put(g, glow, 0, 1.6, 0);
-  return { group: g, flame, glow };
+function lantern(m: Model, [x, y, z]: V3, s: number): void {
+  const iron = { finish: 'metal', roughness: 0.45 } as const;
+  m.add(bevelCylinder(0.1 * s, 0.12 * s, 0.05 * s, 24, 0.012), 0x4b4238, { ...iron, at: [x, y + 0.03 * s, z] });
+  m.add(new THREE.SphereGeometry(0.085 * s, 22, 16), 0xffc058, { at: [x, y + 0.15 * s, z], glow: 2.4 });
+  for (let i = 0; i < 4; i++) m.add(new THREE.CapsuleGeometry(0.009 * s, 0.18 * s, 3, 7), 0x4b4238, { ...iron, at: [x + Math.cos(i * 1.571) * 0.095 * s, y + 0.15 * s, z + Math.sin(i * 1.571) * 0.095 * s] });
+  m.add(bevelCylinder(0.03 * s, 0.12 * s, 0.09 * s, 24, 0.012), 0x4b4238, { ...iron, at: [x, y + 0.29 * s, z] });
 }
 
-/* ------------------------------------------------------------------ */
-/* Ruins                                                               */
-/* ------------------------------------------------------------------ */
-
-/** Carved column; `broken` snaps it off at a slant. */
-export function column(h: number, broken = false, seed = 0): THREE.Group {
-  const g = new THREE.Group();
-  put(g, box(1, 0.3, 1, STONE_DARK, 0.025), 0, 0.15, 0);
-  const shaft = broken ? h * 0.6 : h;
-  const drums = Math.max(1, Math.round(shaft / 0.9));
-  for (let i = 0; i < drums; i++) {
-    const d = put(g, cyl(0.36, 0.38, shaft / drums - 0.04, i % 2 ? STONE : STONE_MID, 10, 0.02), 0, 0.3 + (i + 0.5) * (shaft / drums), 0);
-    d.rotation.y = i * 0.4;
+/** Campfire ring with a pot slung from a tripod and log seats. The flame is separate. */
+export function campfire(): Model {
+  const m = new Model();
+  const rand = seeded(0xca3f);
+  for (let i = 0; i < 11; i++) {
+    const a = (i / 11) * Math.PI * 2;
+    m.add(new THREE.IcosahedronGeometry(0.15 + rand() * 0.05, 1), [0x857b6c, 0x6f675c, 0x988b78][i % 3], { finish: 'stone', at: [Math.cos(a) * 0.6, 0.07, Math.sin(a) * 0.6], scale: [1, 0.75, 1.15], rot: [0, rand() * 3, 0] });
   }
-  if (broken) {
-    const cap = put(g, cyl(0.3, 0.36, 0.3, STONE, 10, 0.02), 0.03, 0.3 + shaft + 0.08, 0);
-    cap.rotation.z = 0.25;
-  } else {
-    put(g, box(0.95, 0.28, 0.95, STONE_MID, 0.025), 0, 0.3 + shaft + 0.14, 0);
-    put(g, mossPad(0.7, 0.6), 0.1, 0.3 + shaft + 0.31, 0.05);
+  for (let i = 0; i < 5; i++) m.add(bevelCylinder(0.06, 0.075, 0.75, 12, 0.02), 0x4a2f20, { ...WOOD, at: [Math.cos(i * 1.257) * 0.16, 0.2, Math.sin(i * 1.257) * 0.16], rot: [Math.sin(i * 1.257) * -0.85, 0, Math.cos(i * 1.257) * 0.85] });
+  for (let i = 0; i < 8; i++) m.add(new THREE.DodecahedronGeometry(0.07, 0), 0xff5a1c, { at: [Math.cos(i * 2.4) * 0.09 * Math.sqrt(i), 0.05, Math.sin(i * 2.4) * 0.09 * Math.sqrt(i)], glow: 2 });
+  for (let i = 0; i < 3; i++) {
+    const a = i * 2.094 + 0.5;
+    m.add(sweep([[Math.cos(a) * 0.95, 0, Math.sin(a) * 0.95], [Math.cos(a) * -0.05, 1.85, Math.sin(a) * -0.05]], () => 0.035, 3, 9), 0x6f4a2c, WOOD);
   }
-  put(g, vine(Math.min(shaft, 1.6), seed), 0.37, 0.3 + shaft - 0.05, 0.1, 0.3);
-  return g;
+  m.add(new THREE.CapsuleGeometry(0.012, 0.6, 3, 7), 0x3a3632, { at: [0, 1.4, 0], finish: 'metal' });
+  const pot = [[0, 0.02], [0.2, 0.03], [0.27, 0.14], [0.25, 0.27], [0.28, 0.3], [0.25, 0.31], [0.21, 0.27], [0, 0.26]].map(([x, y]) => new THREE.Vector2(x, y));
+  m.add(new THREE.LatheGeometry(pot, 32), 0x3d3a42, { at: [0, 0.78, 0], metalness: 0.6, roughness: 0.45 });
+  m.add(new THREE.TorusGeometry(0.25, 0.014, 8, 24, Math.PI), 0x3a3632, { at: [0, 1.06, 0], finish: 'metal' });
+  for (const [a, l] of [[0.35, 1.3], [2.7, 1.2]]) {
+    m.add(bevelCylinder(0.2, 0.22, l, 24, 0.04), 0x7d5636, { ...WOOD, at: [Math.cos(a) * 1.5, 0.2, Math.sin(a) * 1.5], rot: [Math.PI / 2, 0, a] });
+  }
+  return m;
 }
 
-/** A column toppled on its side, broken into drums. */
-export function fallenColumn(len: number): THREE.Group {
-  const g = new THREE.Group();
-  const drums = Math.max(2, Math.round(len / 1));
-  for (let i = 0; i < drums; i++) {
-    const d = put(g, cyl(0.36, 0.36, len / drums - 0.1, i % 2 ? STONE : STONE_MID, 10, 0.02), -len / 2 + (i + 0.5) * (len / drums), 0.36, (i % 2) * 0.12);
-    d.rotation.set(0, i * 0.12, Math.PI / 2);
-  }
-  put(g, mossPad(0.9, 0.5), 0.2, 0.73, 0);
-  return g;
+/** Expedition packs, a rolled blanket, a pickaxe and a shovel leaning together. */
+export function gear(): Model {
+  const m = new Model();
+  const pack = blend(0.08, ellipsoid([0, 0.38, 0], [0.32, 0.4, 0.22]), ellipsoid([0, 0.26, 0.2], [0.22, 0.2, 0.12]), mirror(ellipsoid([0.3, 0.26, 0.02], [0.1, 0.18, 0.13])));
+  m.sculpt(pack, 0x9a5a34, { ...CLOTH, cell: 0.035, min: [-0.45, -0.05, -0.28], max: [0.45, 0.85, 0.38] });
+  m.add(new THREE.CapsuleGeometry(0.12, 0.6, 8, 22), 0x2c7a6a, { ...CLOTH, at: [0, 0.86, 0], rot: [0, 0, Math.PI / 2] });
+  for (const x of [-0.2, 0.2]) m.add(new THREE.TorusGeometry(0.128, 0.016, 8, 24), 0x5a3a22, { at: [x, 0.86, 0], rot: [0, Math.PI / 2, 0] });
+  for (const x of [-0.12, 0.12]) m.add(bevelBox(0.05, 0.3, 0.03, 0.01, 1), 0x5a3a22, { at: [x, 0.44, 0.31], rot: [-0.25, 0, 0] });
+  m.add(bevelBox(0.08, 0.07, 0.03, 0.01, 1), 0xe0ac3e, { at: [-0.12, 0.33, 0.345], finish: 'metal' });
+  m.add(bevelBox(0.08, 0.07, 0.03, 0.01, 1), 0xe0ac3e, { at: [0.12, 0.33, 0.345], finish: 'metal' });
+  m.add(bevelCylinder(0.03, 0.035, 1.35, 12, 0.01), 0xb07a45, { ...WOOD, at: [0.62, 0.62, -0.05], rot: [0.12, 0, 0.16] });
+  m.add(sweep([[0.12, 1.16, -0.1], [0.5, 1.32, -0.11], [0.92, 1.24, -0.12]], (t) => 0.015 + 0.045 * Math.sin(t * Math.PI), 14, 8), 0x8a8f9a, { finish: 'metal' });
+  return m;
 }
 
-/** Two pillars and a lintel, half swallowed by vines. */
-export function ruinArch(w = 3.6, h = 3.4, label?: THREE.Object3D): THREE.Group {
-  const g = new THREE.Group();
-  for (const side of [-1, 1]) {
-    const x = (side * w) / 2;
-    put(g, box(0.9, 0.35, 0.9, STONE_DARK, 0.025), x, 0.17, 0);
-    for (let i = 0; i < 3; i++) put(g, box(0.72, h / 3 - 0.04, 0.72, i % 2 ? STONE_MID : STONE, 0.025), x, 0.35 + (i + 0.5) * (h / 3), 0);
+/** Tall pole with the expedition's pennant; `cloth` waves. */
+export function pennant(): { group: THREE.Group; cloth: THREE.Mesh } {
+  const group = new THREE.Group();
+  group.add(cachedModel('jungle:pole', () => new Model().add(bevelCylinder(0.045, 0.07, 4, 14, 0.02), 0x8a5f3a, { ...WOOD, at: [0, 2, 0] }).add(new THREE.SphereGeometry(0.1, 20, 14), 0xffc53d, { at: [0, 4.05, 0], metalness: 0.75, roughness: 0.2 })));
+  const geo = new THREE.PlaneGeometry(1.5, 0.8, 18, 4);
+  const pos = geo.getAttribute('position');
+  for (let i = 0; i < pos.count; i++) {
+    const k = pos.getX(i) / 1.5 + 0.5;
+    pos.setXY(i, k * 1.5, pos.getY(i) * (1 - k * 0.75));
   }
-  put(g, box(w + 1.3, 0.7, 1, STONE, 0.035), 0, h + 0.7, 0);
-  put(g, box(w + 1.5, 0.18, 1.06, CLAY, false), 0, h + 0.55, 0);
-  put(g, box(1.2, 0.5, 0.8, STONE_MID, 0.025), 0, h + 1.3, 0);
-  put(g, mossPad(1.6, 0.9), -0.8, h + 1.09, 0);
-  put(g, vine(2.2, 1), -w / 2 + 0.2, h + 0.4, 0.51);
-  put(g, vine(1.4, 2), w / 2 - 0.5, h + 0.4, 0.51);
-  put(g, vine(1.8, 5), 0.6, h + 0.4, 0.51);
-  if (label) put(g, label, 0, h + 0.72, 0.52);
-  return g;
+  const cloth = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xe04a34, side: THREE.DoubleSide, roughness: 0.85 }));
+  cloth.position.set(0.05, 3.5, 0);
+  cloth.castShadow = true;
+  group.add(cloth);
+  return { group, cloth };
 }
 
-/** A great carved stone face, crowned with moss and ferns. */
-export function stoneHead(): THREE.Group {
-  const g = new THREE.Group();
-  put(g, box(3.6, 0.5, 3.2, STONE_DARK, 0.04), 0, 0.25, 0);
-  put(g, box(3, 3.4, 2.6, STONE_MID, 0.05), 0, 2.2, 0);
-  // Brow, nose, cheeks, lips.
-  put(g, box(3.1, 0.5, 0.5, STONE, 0.03), 0, 3.0, 1.2);
-  put(g, box(0.7, 1.1, 0.6, STONE, 0.03), 0, 2.25, 1.4);
-  put(g, box(0.95, 0.35, 0.7, STONE, 0.03), 0, 1.75, 1.4);
-  put(g, box(1.6, 0.42, 0.5, CLAY, 0.03), 0, 1.15, 1.35);
-  put(g, box(1.3, 0.08, 0.05, Palette.ink, false), 0, 1.15, 1.61);
-  for (const side of [-1, 1]) {
-    put(g, box(0.8, 0.42, 0.1, 0xfff6e6, false), side * 0.8, 2.6, 1.31);
-    put(g, box(0.3, 0.32, 0.05, Palette.ink, false), side * 0.72, 2.58, 1.37);
-    // Ear spools.
-    const ear = put(g, cyl(0.5, 0.5, 0.35, JADE, 12, 0.03), side * 1.62, 2.3, 0.2);
-    ear.rotation.z = Math.PI / 2;
-  }
-  // Headdress band and a moss crown.
-  put(g, box(3.2, 0.5, 2.8, JADE, 0.04), 0, 3.6, 0);
-  put(g, box(2.8, 0.25, 2.4, MOSS_DARK, 0.03), 0, 4.0, 0);
-  for (const [x, z, s] of [
-    [-0.9, 0.3, 0.7],
-    [0.4, -0.4, 0.9],
-    [1, 0.5, 0.6],
-    [-0.2, 0.6, 0.55],
-  ]) {
-    const tuft = put(g, toonMesh(rockGeo, x > 0 ? MOSS : LEAF, { outline: 0.03 }), x, 4.2, z);
-    tuft.scale.set(s, s * 0.6, s);
-  }
-  put(g, fern(1.1), -0.7, 4.1, -0.5);
-  put(g, vine(2.4, 2), -1.45, 3.8, 1.0);
-  put(g, vine(1.6, 7), 1.5, 3.8, 0.9);
-  return g;
+/** Carved name board, gold on dark stone. */
+export function nameplate(text: string, w: number, h: number): THREE.Mesh {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = Math.round((1024 * h) / w);
+  const g = c.getContext('2d')!;
+  g.font = `900 ${Math.round(c.height * 0.74)}px Georgia, 'Times New Roman', serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = 'rgba(30,16,8,0.9)';
+  g.fillText(text, 512 + 5, c.height / 2 + 9, 980);
+  const gold = g.createLinearGradient(0, c.height * 0.15, 0, c.height * 0.85);
+  gold.addColorStop(0, '#fff0b0');
+  gold.addColorStop(0.5, '#f4b93a');
+  gold.addColorStop(1, '#c07a18');
+  g.fillStyle = gold;
+  g.fillText(text, 512, c.height / 2 + 3, 980);
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.4, emissive: 0xffc860, emissiveMap: map, emissiveIntensity: 0.25 }));
+  m.receiveShadow = true;
+  return m;
 }
 
-/** A coiled stone serpent on a plinth. */
-export function serpentStatue(): THREE.Group {
-  const g = new THREE.Group();
-  put(g, box(1.8, 0.5, 1.8, STONE_DARK, 0.03), 0, 0.25, 0);
-  put(g, box(1.5, 0.3, 1.5, STONE, 0.025), 0, 0.65, 0);
-  const pts: THREE.Vector3[] = [];
-  for (let i = 0; i <= 40; i++) {
-    const k = i / 40;
-    const a = k * Math.PI * 4.5;
-    const r = 0.55 - k * 0.3;
-    pts.push(new THREE.Vector3(Math.cos(a) * r, 0.9 + k * 1.6, Math.sin(a) * r));
-  }
-  const tube = toonMesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 60, 0.2, 8), JADE, { outline: 0.03 });
-  g.add(tube);
-  const end = pts[pts.length - 1];
-  const head = put(g, new THREE.Group(), end.x, end.y + 0.25, end.z);
-  head.rotation.y = 0.3;
-  put(head, box(0.5, 0.42, 0.7, JADE, 0.025), 0, 0, 0.1);
-  put(head, box(0.52, 0.12, 0.45, 0x3fb890, 0.015), 0, -0.16, 0.22);
-  for (const ex of [-0.17, 0.17]) put(head, box(0.1, 0.1, 0.05, Palette.ink, false), ex, 0.1, 0.45);
-  put(head, box(0.06, 0.06, 0.25, Palette.coral, false), 0, -0.1, 0.55);
-  return g;
-}
+// ------------------------------------------------------------------ animals
 
-/** Tumbled blocks of masonry. */
-export function rubble(rand: () => number, n = 5): THREE.Group {
-  const g = new THREE.Group();
-  for (let i = 0; i < n; i++) {
-    const s = 0.4 + rand() * 0.5;
-    const b = put(g, box(s * 1.4, s, s, rand() < 0.5 ? STONE : STONE_MID, 0.02), (rand() - 0.5) * 2.2, s / 2, (rand() - 0.5) * 1.6);
-    b.rotation.set(0, rand() * 3, (rand() - 0.5) * 0.3);
-    if (rand() < 0.4) put(g, mossPad(s * 1.1, s * 0.7), b.position.x, s + 0.03, b.position.z).rotation.y = b.rotation.y;
-  }
-  return g;
-}
-
-/** Crumbling watchtower, overgrown, with a tree growing out of its top. */
-export function ruinTower(): THREE.Group {
-  const g = new THREE.Group();
-  const levels: [number, number, number][] = [
-    [4, 2, STONE_MID],
-    [3.4, 1.8, STONE],
-    [2.9, 1.6, STONE_MID],
-  ];
-  let y = 0;
-  for (const [w, h, c] of levels) {
-    put(g, box(w, h, w, c, 0.04), 0, y + h / 2, 0);
-    put(g, box(w + 0.1, 0.2, w + 0.1, CLAY, false), 0, y + h - 0.25, 0);
-    y += h;
-  }
-  // Broken crenellations.
-  for (const [x, z, hh] of [
-    [-1.2, 1.2, 0.6],
-    [0, 1.2, 0.4],
-    [1.2, 1.2, 0.7],
-    [-1.2, -1.2, 0.5],
-    [1.2, -1.2, 0.3],
-  ]) {
-    put(g, box(0.6, hh, 0.5, STONE, 0.02), x, y + hh / 2, z);
-  }
-  // Window slots.
-  for (const yy of [1.1, 2.9]) put(g, box(0.5, 0.8, 0.1, 0x4a4060, false), 0, yy, levels[0][0] / 2 + 0.01 - (yy > 2 ? 0.3 : 0));
-  // A tree bursting out of the top.
-  put(g, cyl(0.2, 0.3, 1.8, BARK, 7, 0.02), 0.3, y + 0.9, -0.2).rotation.z = -0.15;
-  for (const [x, yy, z, r] of [
-    [0.5, y + 2.2, -0.2, 1.3],
-    [-0.5, y + 1.9, 0.3, 0.95],
-    [1.3, y + 1.8, 0.2, 0.85],
-  ]) {
-    const p = put(g, toonMesh(new THREE.IcosahedronGeometry(1, 1), LEAF, { outline: 0.04 }), x, yy, z);
-    p.scale.setScalar(r);
-  }
-  // Roots and vines creeping down the walls.
-  for (const [x, z, len, ry] of [
-    [-1.6, 2.02, 3.5, 0],
-    [0.9, 2.02, 2.5, 0],
-    [2.02, -0.6, 3, -Math.PI / 2],
-    [-2.02, 0.4, 2.8, Math.PI / 2],
-  ]) {
-    put(g, vine(len, Math.round(len * 3)), x, y - 0.1, z, ry);
-  }
-  return g;
-}
-
-/* ------------------------------------------------------------------ */
-/* Plants                                                              */
-/* ------------------------------------------------------------------ */
-
-const leafGeo = new THREE.SphereGeometry(0.5, 10, 6);
-
-/** Fern: a rosette of arching fronds. */
-export function fern(size = 1, color = LEAF): THREE.Group {
-  const g = new THREE.Group();
-  const n = 7;
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + i * 0.3;
-    const f = put(g, toonMesh(leafGeo, i % 2 ? color : MOSS, { outline: 0.012 }), Math.cos(a) * 0.45 * size, 0.28 * size, Math.sin(a) * 0.45 * size);
-    f.scale.set(1.1 * size, 0.08 * size, 0.28 * size);
-    f.rotation.set(0, -a, 0.45);
-  }
-  return g;
-}
-
-/** Big broad-leaf plant (banana-ish): a few stems with huge leaves. */
-export function bigLeaf(size = 1, rand: () => number = Math.random): THREE.Group {
-  const g = new THREE.Group();
-  const n = 5;
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + rand() * 0.6;
-    const h = (1 + rand() * 0.6) * size;
-    const stem = put(g, cyl(0.04 * size, 0.06 * size, h, LEAF, 5, false), Math.cos(a) * 0.15 * size, h / 2, Math.sin(a) * 0.15 * size);
-    stem.rotation.set(Math.sin(a) * 0.3, 0, -Math.cos(a) * 0.3);
-    const leaf = put(g, toonMesh(leafGeo, i % 2 ? LEAF_LIGHT : LEAF, { outline: 0.018 }), Math.cos(a) * 0.75 * size, h + 0.05, Math.sin(a) * 0.75 * size);
-    leaf.scale.set(1.8 * size, 0.07 * size, 0.7 * size);
-    leaf.rotation.set(0, -a, -0.35);
-  }
-  return g;
-}
-
-/** Spotted toadstool. */
-export function mushroom(s = 1, cap: number = Palette.coral): THREE.Group {
-  const g = new THREE.Group();
-  put(g, cyl(0.08 * s, 0.11 * s, 0.35 * s, Palette.cream, 8, 0.012), 0, 0.17 * s, 0);
-  const c = put(g, toonMesh(new THREE.SphereGeometry(0.26 * s, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), cap, { outline: 0.015 }), 0, 0.32 * s, 0);
-  c.scale.y = 0.7;
-  for (let i = 0; i < 4; i++) {
-    const a = i * 1.7;
-    put(g, toonMesh(new THREE.SphereGeometry(0.045 * s, 6, 4), 0xffffff, { outline: false }), Math.cos(a) * 0.15 * s, 0.44 * s, Math.sin(a) * 0.15 * s);
-  }
-  return g;
-}
-
-/** Tall jungle tree with buttress roots and a broad layered canopy. */
-export function canopyTree(size: number, shade: number, rand: () => number): THREE.Group {
-  const t = new THREE.Group();
-  const colors = [0x7fd49a, 0x6cc98a, 0x8fe0a0, 0x79cfa8, 0x66c49a];
-  const h = 3.4 * size;
-  put(t, cyl(0.22 * size, 0.38 * size, h, BARK, 8, 0.025), 0, h / 2, 0);
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + 0.4;
-    const r = put(t, box(0.12 * size, 0.6 * size, 0.7 * size, BARK_DARK, 0.015), Math.cos(a) * 0.3 * size, 0.28 * size, Math.sin(a) * 0.3 * size, -a);
-    r.rotation.z = 0.05;
-  }
-  const col = colors[shade % colors.length];
-  const puffs: [number, number, number, number][] = [
-    [0, h + 0.2 * size, 0, 1.5],
-    [1.1, h - 0.2 * size, 0.4, 1.05],
-    [-1.05, h - 0.1 * size, -0.3, 1.1],
-    [0.2, h + 0.1 * size, 1.0, 0.95],
-    [-0.3, h + 0.9 * size, -0.2, 0.9],
-  ];
-  for (const [x, y, z, r] of puffs) {
-    const p = put(t, toonMesh(new THREE.IcosahedronGeometry(1, 1), col, { outline: 0.04 }), x * size, y, z * size);
-    p.scale.set(r * size, r * size * 0.75, r * size);
-    p.rotation.y = rand() * 3;
-  }
-  if (rand() < 0.6) put(t, vine(h * 0.6, Math.floor(rand() * 9)), 0.9 * size, h - 0.4 * size, 0.6 * size);
-  return t;
-}
-
-/** A tall mossy karst pillar for the horizon. */
-export function karst(w: number, h: number, rand: () => number, outline: number | false = 0.06): THREE.Group {
-  const g = new THREE.Group();
-  const layers = 3;
-  for (let i = 0; i < layers; i++) {
-    const r = w * (1 - i * 0.12);
-    put(g, toonMesh(new THREE.CylinderGeometry(r * 0.88, r, h / layers, 8), i % 2 ? 0xc8c0b0 : 0xd8d0bc, { outline }), (rand() - 0.5) * 0.3 * w, (i + 0.5) * (h / layers), 0);
-  }
-  const cap = put(g, toonMesh(new THREE.IcosahedronGeometry(1, 1), [0x7fd49a, 0x6cc98a, 0x8fe0a0][Math.floor(rand() * 3)], { outline }), 0, h, 0);
-  cap.scale.set(w * 0.95, w * 0.55, w * 0.95);
-  return g;
-}
-
-/* ------------------------------------------------------------------ */
-/* Explorer camp                                                       */
-/* ------------------------------------------------------------------ */
-
-/** Ridge tent with a striped flysheet. */
-export function tent(color: number = 0xf6c98a): THREE.Group {
-  const g = new THREE.Group();
-  const shape = new THREE.Shape([new THREE.Vector2(-1.2, 0), new THREE.Vector2(1.2, 0), new THREE.Vector2(0, 1.6)]);
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: 2.6, bevelEnabled: false });
-  geo.translate(0, 0, -1.3);
-  put(g, toonMesh(geo, color, { outline: 0.03 }), 0, 0, 0);
-  // Stripes down the flysheet.
-  for (const side of [-1, 1]) {
-    for (const z of [-0.85, 0, 0.85]) {
-      const st = put(g, box(0.03, 1.98, 0.32, 0xf08a6a, false), side * (0.6 + 0.8 * 0.03), 0.8 + 0.6 * 0.03, z);
-      st.rotation.z = side * Math.atan2(1.2, 1.6);
-    }
-  }
-  put(g, box(0.9, 0.95, 0.05, 0x7a5e70, false), 0, 0.48, 1.31);
-  for (const z of [-1.4, 1.4]) put(g, cyl(0.04, 0.04, 1.9, BARK_DARK, 5, 0.01), 0, 0.95, z);
-  return g;
-}
-
-/** Folding table with a map and a lantern. */
-export function mapTable(): THREE.Group {
-  const g = new THREE.Group();
-  put(g, box(1.6, 0.08, 1, BARK, 0.015), 0, 0.8, 0);
-  for (const [x, z] of [
-    [-0.7, -0.4],
-    [0.7, -0.4],
-    [-0.7, 0.4],
-    [0.7, 0.4],
-  ])
-    put(g, cyl(0.04, 0.04, 0.8, BARK_DARK, 5, 0.01), x, 0.4, z);
-  const map = put(g, box(1.1, 0.02, 0.7, 0xfff0c8, false), 0.05, 0.85, 0);
-  map.rotation.y = 0.15;
-  put(g, box(0.12, 0.03, 0.12, Palette.coral, false), 0.25, 0.87, 0.1);
-  put(g, cyl(0.1, 0.12, 0.25, 0x6b6488, 8, 0.01), -0.55, 0.97, -0.2);
-  return g;
-}
-
-/** Wooden crate with rope lashing. */
-export function crate(s = 0.7): THREE.Group {
-  const g = new THREE.Group();
-  put(g, box(s, s, s, 0xd9a878, 0.02), 0, s / 2, 0);
-  put(g, box(s + 0.02, 0.06, s + 0.02, ROPE, false), 0, s * 0.62, 0);
-  put(g, box(0.06, s + 0.02, s + 0.02, ROPE, false), 0, s / 2, 0);
-  return g;
-}
-
-/* ------------------------------------------------------------------ */
-/* Critters                                                            */
-/* ------------------------------------------------------------------ */
-
-/**
- * Monkey hanging from a vine. The returned pivot sits at the top of the
- * vine: swing it about z.
- */
-export function swingingMonkey(len: number, fur = 0xb98a62): THREE.Group {
+/** Monkey hanging by one arm. The pivot sits at the top of its vine: swing it about z. */
+export function monkey(fur: number, len: number): THREE.Group {
   const pivot = new THREE.Group();
-  const rope = put(pivot, cyl(0.04, 0.04, len, MOSS_DARK, 5, 0.01), 0, -len / 2, 0);
-  rope.castShadow = false;
-  const m = put(pivot, new THREE.Group(), 0, -len, 0);
-  const face = 0xf5d4b0;
-  put(m, toonMesh(new THREE.SphereGeometry(0.26, 12, 8), fur, { outline: 0.018 }), 0, -0.45, 0).scale.set(1, 1.2, 0.9);
-  put(m, toonMesh(new THREE.SphereGeometry(0.22, 12, 8), fur, { outline: 0.018 }), 0, -0.02, 0.05);
-  put(m, toonMesh(new THREE.SphereGeometry(0.15, 10, 6), face, { outline: 0.012 }), 0, -0.06, 0.18).scale.set(1, 0.8, 0.6);
-  for (const s of [-1, 1]) {
-    put(m, toonMesh(new THREE.SphereGeometry(0.09, 8, 6), face, { outline: 0.012 }), s * 0.22, 0.02, 0.02);
-    put(m, new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 4), new THREE.MeshBasicMaterial({ color: Palette.ink })), s * 0.07, 0.02, 0.26);
-    // Arms up to the vine, legs dangling.
-    const arm = put(m, cyl(0.05, 0.05, 0.45, fur, 6, 0.012), s * 0.12, 0.05, 0);
-    arm.rotation.z = s * 0.35;
-    arm.position.y = -0.15;
-    const leg = put(m, cyl(0.06, 0.06, 0.4, fur, 6, 0.012), s * 0.13, -0.78, 0);
-    leg.rotation.z = -s * 0.25;
-  }
-  const tail = put(m, toonMesh(new THREE.TorusGeometry(0.22, 0.04, 6, 12, Math.PI * 1.4), fur, { outline: 0.01 }), 0, -0.6, -0.25);
-  tail.rotation.y = Math.PI / 2;
+  const body = cachedModel(`jungle:monkey:${fur}`, () => {
+    const m = new Model();
+    const skin = 0xe8b98c;
+    const form = blend(
+      0.09,
+      ellipsoid([0, -0.72, 0], [0.24, 0.3, 0.2]),
+      ball(0, -0.3, 0.03, 0.225),
+      // One arm up on the vine, the other waving.
+      lock([[0.14, -0.55, 0], [0.24, -0.3, 0], [0.1, -0.06, 0], [0.02, 0.12, 0]], () => 0.062),
+      lock([[-0.16, -0.56, 0.02], [-0.38, -0.62, 0.1], [-0.5, -0.42, 0.16]], () => 0.058),
+      lock([[0.12, -0.92, 0.04], [0.24, -1.06, 0.2], [0.2, -1.28, 0.14]], () => 0.072),
+      lock([[-0.12, -0.92, 0.04], [-0.2, -1.1, 0.16], [-0.3, -1.28, 0.06]], () => 0.072),
+      mirror(ball(0.22, -0.28, 0, 0.075)),
+    );
+    const tail = lock([[0, -0.95, -0.14], [0.05, -1.2, -0.36], [0.28, -1.3, -0.42], [0.42, -1.1, -0.36], [0.3, -0.98, -0.3]], taper(0.05, 0.6), 12);
+    m.sculpt(blend(0.05, form, tail), fur, { finish: 'fur', cell: 0.034, min: [-0.62, -1.42, -0.52], max: [0.56, 0.2, 0.36] });
+    const face = blend(0.05, mirror(ball(0.075, -0.24, 0.17, 0.095)), ellipsoid([0, -0.355, 0.2], [0.12, 0.085, 0.09]));
+    m.sculpt(face, skin, { finish: 'skin', cell: 0.024, min: [-0.22, -0.48, 0.02], max: [0.22, -0.12, 0.34] });
+    m.sculpt(ellipsoid([0, -0.74, 0.085], [0.16, 0.21, 0.13]), skin, { finish: 'fur', cell: 0.03, min: [-0.2, -1, -0.1], max: [0.2, -0.5, 0.26] });
+    m.pair(new THREE.SphereGeometry(0.034, 16, 12), 0x1b1420, { at: [0.075, -0.24, 0.255], roughness: 0.08 });
+    m.pair(new THREE.SphereGeometry(0.01, 8, 6), 0xffffff, { at: [0.086, -0.226, 0.286], glow: 0.6 });
+    m.add(sweep([[-0.06, -0.375, 0.28], [0, -0.4, 0.292], [0.06, -0.375, 0.28]], () => 0.008, 8, 6), 0x6a3a2a);
+    m.pair(new THREE.SphereGeometry(0.045, 14, 10), skin, { at: [0.235, -0.28, 0.035], scale: [0.6, 1, 0.8] });
+    return m;
+  });
+  body.position.y = -len;
+  const vine = cachedModel(`jungle:monkeyvine:${len}`, () => new Model().add(sweep([[0, 0, 0], [0.04, -len * 0.5, 0], [0, -len, 0], [0.02, -len - 0.5, 0]], () => 0.028, 12, 7), 0x5d6b30, { finish: 'foliage' }));
+  pivot.add(vine, body);
   return pivot;
 }
 
-/** Crocodile swimming low in the water: snout, eye bumps and a back ridge. */
-export function crocodile(): THREE.Group {
-  const g = new THREE.Group();
-  const c = 0x5fae7a;
-  put(g, box(0.8, 0.3, 2.2, c, 0.025), 0, 0, 0);
-  put(g, box(0.55, 0.22, 1.1, c, 0.02), 0, -0.02, 1.55);
-  put(g, box(0.4, 0.18, 1, c, 0.02), 0, -0.04, -1.5).rotation.y = 0.1;
-  for (const s of [-1, 1]) {
-    put(g, toonMesh(new THREE.SphereGeometry(0.12, 8, 6), c, { outline: 0.012 }), s * 0.2, 0.17, 0.8);
-    put(g, toonMesh(new THREE.SphereGeometry(0.06, 6, 4), 0xfff6a8, { outline: false }), s * 0.2, 0.24, 0.88);
+/** Crocodile cruising low in the water. Returns the tail joints so it can swim. */
+export function crocodile(): { group: THREE.Group; tail: THREE.Object3D[] } {
+  const green = 0x4f7a34;
+  const belly = new THREE.Color(0xb9b06a);
+  const paint = (c: THREE.Color, x: number, y: number, z: number) => void c.lerp(belly, 1 - THREE.MathUtils.smoothstep(y, -0.14, 0)).multiplyScalar(0.85 + 0.25 * Math.sin(z * 9 + Math.sin(x * 11)));
+  const group = new THREE.Group();
+  group.add(cachedModel('jungle:croc', () => {
+    const m = new Model();
+    const form = carve(0.02,
+      blend(0.14, ellipsoid([0, 0, -0.15], [0.42, 0.22, 0.85]), ellipsoid([0, 0.05, 0.78], [0.29, 0.17, 0.36]), limb([0, 0.0, 0.95], [0, -0.02, 1.72], 0.19, 0.125), mirror(ball(0.13, 0.19, 0.74, 0.1)), mirror(ball(0.06, 0.07, 1.74, 0.055)), mirror(limb([0.33, -0.05, 0.4], [0.66, -0.12, 0.25], 0.1, 0.07)), mirror(limb([0.33, -0.05, -0.55], [0.68, -0.12, -0.75], 0.11, 0.07))),
+      (x, y, z) => Math.max(Math.abs(y + 0.03 - Math.sin(z * 14) * 0.01) - 0.008, 0.95 - z, Math.abs(x) - 0.4));
+    m.sculpt(form, green, { finish: 'stone', roughness: 0.42, cell: 0.042, min: [-0.8, -0.28, -1.05], max: [0.8, 0.34, 1.9], paint });
+    for (let i = 0; i < 6; i++) m.pair(new THREE.ConeGeometry(0.06, 0.12, 8), 0x3c6428, { at: [0.11, 0.22 - Math.abs(i - 2.5) * 0.008, 0.4 - i * 0.24], roughness: 0.5 });
+    m.pair(new THREE.SphereGeometry(0.062, 18, 12), 0xffc83a, { at: [0.165, 0.23, 0.78], glow: 0.5, roughness: 0.08 });
+    m.pair(new THREE.SphereGeometry(0.03, 12, 8), 0x14100c, { at: [0.19, 0.235, 0.82], scale: [0.5, 1.3, 1], roughness: 0.08 });
+    for (let i = 0; i < 5; i++) m.pair(new THREE.ConeGeometry(0.022, 0.07, 8), 0xfff4dc, { at: [0.165 - i * 0.01, -0.03, 1.12 + i * 0.13], rot: [Math.PI, 0, 0] });
+    return m;
+  }));
+  const tail: THREE.Object3D[] = [];
+  let parent: THREE.Object3D = group;
+  for (let i = 0; i < 3; i++) {
+    const joint = new THREE.Group();
+    joint.position.z = i ? -0.52 : -0.9;
+    const r = 0.23 - i * 0.065;
+    joint.add(cachedModel(`jungle:croctail:${i}`, () => {
+      const m = new Model();
+      m.sculpt(limb([0, 0, 0], [0, 0, -0.55], r, r - 0.065), green, { finish: 'stone', roughness: 0.42, cell: 0.04, min: [-0.3, -0.3, -0.85], max: [0.3, 0.3, 0.3], paint });
+      for (let k = 0; k < 3; k++) m.add(new THREE.ConeGeometry(0.05, 0.16, 8), 0x3c6428, { at: [0, r + 0.02 - k * 0.018, -0.05 - k * 0.18], scale: [0.6, 1, 1.4], roughness: 0.5 });
+      return m;
+    }));
+    parent.add(joint);
+    tail.push(joint);
+    parent = joint;
   }
-  for (let i = 0; i < 5; i++) put(g, box(0.12, 0.14, 0.14, 0x6aad78, false), 0, 0.18, -0.9 + i * 0.4);
-  // Little teeth peeking out.
-  for (let i = 0; i < 3; i++) put(g, box(0.05, 0.06, 0.05, 0xffffff, false), 0.27, -0.12, 1.3 + i * 0.25);
-  return g;
+  return { group, tail };
 }
 
-/** Butterfly: two flapping wings on a hinge. */
+/** Frog sitting on a lily pad. */
+export function frog(color: number): THREE.Mesh {
+  return cachedModel(`jungle:frog:${color}`, () => {
+    const m = new Model();
+    const form: Sdf = blend(0.03, ellipsoid([0, 0.1, 0], [0.12, 0.09, 0.14]), ellipsoid([0, 0.13, 0.1], [0.11, 0.07, 0.09]), mirror(ball(0.06, 0.2, 0.11, 0.042)), mirror(limb([0.1, 0.05, -0.05], [0.15, 0.06, 0.06], 0.045, 0.03)), mirror(limb([0.15, 0.04, 0.06], [0.13, 0.02, 0.14], 0.022, 0.026)));
+    m.sculpt(form, color, { cell: 0.016, min: [-0.22, -0.01, -0.18], max: [0.22, 0.27, 0.22], roughness: 0.22, paint: (c, _x, y) => void c.lerp(new THREE.Color(0xf6eeb0), 1 - THREE.MathUtils.smoothstep(y, 0.03, 0.09)) });
+    m.pair(new THREE.SphereGeometry(0.028, 14, 10), 0x15100e, { at: [0.068, 0.21, 0.14], roughness: 0.06 });
+    return m;
+  });
+}
+
+/** Butterfly with patterned wings on hinges. */
 export function butterfly(color: number): { group: THREE.Group; wings: THREE.Object3D[] } {
   const group = new THREE.Group();
-  const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
-  const geo = new THREE.CircleGeometry(0.16, 8);
   const wings: THREE.Object3D[] = [];
+  const rim = new THREE.Color(0x1c1222);
   for (const s of [-1, 1]) {
     const pivot = new THREE.Group();
-    const w = new THREE.Mesh(geo, mat);
-    w.rotation.x = -Math.PI / 2;
-    w.position.x = s * 0.15;
-    w.scale.set(1, 1.3, 1);
-    pivot.add(w);
+    const wing = cachedModel(`jungle:wing:${color}:${s}`, () => {
+      const m = new Model();
+      const paint = (len: number) => (c: THREE.Color, x: number, _y: number, z: number) => void (z > len * 0.72 || Math.abs(x) > len * 0.42 ? c.copy(rim) : c.multiplyScalar(0.8 + z));
+      for (const [len, w, yaw] of [[0.27, 0.13, 0.95], [0.2, 0.11, 2.05]]) {
+        const g = blade({ len, rise: 0.05, droop: 0.1, fold: 0.05, steps: 8, across: 6, width: (t) => w * Math.sin(Math.min(1, t * 0.72 + 0.12) * Math.PI) ** 0.8 });
+        m.add(g, color, { rot: [0, s * yaw, 0], paint: paint(len), glow: 0.25 });
+        const back = g.clone();
+        back.setIndex([...g.index!.array].reverse());
+        back.computeVertexNormals();
+        m.add(back, color, { rot: [0, s * yaw, 0], paint: paint(len), glow: 0.25 });
+      }
+      return m;
+    });
+    wing.receiveShadow = false;
+    pivot.add(wing);
     pivot.userData.side = s;
     group.add(pivot);
     wings.push(pivot);
   }
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.025, 0.18, 2, 4), new THREE.MeshBasicMaterial({ color: Palette.ink }));
-  body.rotation.x = Math.PI / 2;
-  group.add(body);
+  group.add(cachedModel('jungle:bug', () => new Model().add(new THREE.CapsuleGeometry(0.018, 0.15, 4, 10), Palette.ink, { rot: [Math.PI / 2, 0, 0], finish: 'fur' })));
   return { group, wings };
-}
-
-/** Lily pad with an optional flower. */
-export function lilyPad(r: number, flower: boolean): THREE.Group {
-  const g = new THREE.Group();
-  const pad = put(g, toonMesh(new THREE.CylinderGeometry(r, r, 0.04, 14, 1, false, 0.4, Math.PI * 2 - 0.4), 0x7fd49a, { outline: 0.012 }), 0, 0, 0);
-  pad.castShadow = false;
-  if (flower) {
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2;
-      const p = put(g, toonMesh(new THREE.SphereGeometry(0.09, 6, 4), Palette.rose, { outline: 0.008 }), Math.cos(a) * 0.07, 0.06, Math.sin(a) * 0.07);
-      p.scale.set(1, 0.6, 0.55);
-      p.rotation.y = -a;
-    }
-    put(g, toonMesh(new THREE.SphereGeometry(0.05, 6, 4), Palette.butter, { outline: false }), 0, 0.09, 0);
-  }
-  return g;
 }
