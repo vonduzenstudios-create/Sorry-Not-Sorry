@@ -1,829 +1,614 @@
 import * as THREE from 'three';
 import { jungleTheme } from '../audio/songs/jungle';
-import { Palette } from '../render/palette';
+import { cachedModel, Model } from '../render/model';
 import { makeCloud } from '../render/props';
-import { toon, toonMesh } from '../render/toon';
-import { bird, flyBird, instanced, scatter, seeded, Smoke, type Bird } from './decor';
-import { BoardBuilder } from './graph';
-import {
-  BARK_DARK,
-  bigLeaf,
-  butterfly,
-  canopyTree,
-  column,
-  crate,
-  crocodile,
-  fallenColumn,
-  fern,
-  fireBowl,
-  karst,
-  LEAF,
-  lilyPad,
-  mapTable,
-  MOSS,
-  MOSS_DARK,
-  mushroom,
-  pyramid,
-  ROPE,
-  rubble,
-  ruinArch,
-  ruinTower,
-  serpentStatue,
-  STONE_DARK,
-  STONE_MID,
-  stoneHead,
-  swingingMonkey,
-  tent,
-  vine,
-} from './jungleProps';
-import { palmTree } from './pirateProps';
+import { bevelBox } from '../render/refine';
+import { bird, flyBird, glowSprite, scatter, seeded, Smoke, type Bird } from './decor';
+import { RopeBridge } from './jungleBridge';
+import * as flora from './jungleFlora';
+import { jungleMap, TEMPLE, TERRACE_H, type JungleMap } from './jungleLayout';
+import { butterfly, campfire, crate, crocodile, fireGlow, flame, frog, gear, mapTable, monkey, nameplate, pennant, tent } from './jungleProps';
+import * as ruins from './jungleRuins';
+import { jungleRules } from './jungleRules';
+import { FoliageMaterial, jungleClock, RuinMaterial } from './jungleSurfaces';
+import { basinWater, CLIFF_TOP, cliffLine, cliffs, curtain, FALLS_X, flagstones, Land, noise2, pavedDist, riverAt, riverCurve, shore, waterfall, WATER_Y, type Shade } from './jungleTerrain';
 import type { BoardDef, Space } from './types';
-import { bake, box, campfire, cyl, live, put, signPlane } from './westernProps';
+import { buildSpaces } from './view';
 
-/**
- * Jade Temple: a jungle trail looping round a great stepped pyramid. A river
- * tumbles off the northern cliffs and winds down the west side, so the trail
- * crosses it on plank bridges; a rope-bridge shortcut cuts across it too. On
- * the east side a sealed ruin path (locked) runs past a giant stone head.
- * Explorers have pitched camp by the causeway to the temple stairs.
- */
-function layout(): { spaces: Space[]; startId: number } {
-  const b = new BoardBuilder()
-    .loop(
-      [
-        [0, 16],
-        [10, 16],
-        [19, 12],
-        [24, 3],
-        [21, -8],
-        [12, -14.5],
-        [0, -16.5],
-        [-12, -14.5],
-        [-21, -8],
-        [-24, 3],
-        [-19, 12],
-        [-10, 16],
-      ],
-      'S B B I B R B H B B* ' + 'B R B T B H B* B V B ' + 'I B R B H B* B P B R ' + 'B B H B* V B I B R B',
-    )
-    // The sealed ruin path past the stone head: a locked shortcut.
-    .branch(6, 15, [[13, 5], [12, -5]], 'B H B* R I B B', true)
-    // The rope bridge over the river on the west side.
-    .branch(30, 38, [[-17, -1], [-12, 5]], 'B I B* H B R B');
-  return { spaces: b.spaces, startId: b.loopId(0) };
-}
-
-const GROUND = 128;
-const GROUND_PX = 2048;
-const GRASS = 0x9edca2;
-const TEMPLE: [number, number] = [0, -2.5];
-const CLIFF_Z = -33;
-
-type Path = [number, number][];
-
-/** The river, from the foot of the waterfall to the southern edge. */
-const RIVER_PTS: Path = [
-  [-8, -31],
-  [-8.6, -24],
-  [-10, -17],
-  [-13, -9],
-  [-15.2, -1],
-  [-15, 6],
-  [-13.4, 13],
-  [-14.5, 21],
-  [-18, 32],
-  [-22, 50],
-  [-26, 66],
-];
-const RIVER_HALF = 2.3;
-const riverCurve = new THREE.CatmullRomCurve3(
-  RIVER_PTS.map(([x, z]) => new THREE.Vector3(x, 0, z)),
+/** Down from the altar, round the temple's shoulder, over the river and out in the west. */
+const slidePath = new THREE.CatmullRomCurve3(
+  [[-3.75, 6.75, -16.4], [-6.6, 6, -16], [-9.9, 4.9, -14.2], [-12.4, 3.8, -11], [-14, 2.8, -7.2], [-14.7, 1.75, -3.4], [-14.75, 1.05, -0.9]].map((p) => new THREE.Vector3(...p)),
   false,
   'centripetal',
 );
-const riverSamples = riverCurve.getSpacedPoints(400);
 
-/** Distance from (x, z) to the river's centre line. */
-function riverDist(x: number, z: number): number {
-  let best = Infinity;
-  for (const p of riverSamples) best = Math.min(best, (p.x - x) ** 2 + (p.z - z) ** 2);
-  return Math.sqrt(best);
+interface Spot {
+  x: number;
+  y?: number;
+  z: number;
+  ry?: number;
+  s?: number | [number, number, number];
+  /** Multiplies the model's own colors. */
+  tint?: number;
 }
 
-/** Stone causeways (painted into the ground texture). */
-const ROADS: Path[] = [
-  // From the start up to the temple stairs.
-  [
-    [0, 15],
-    [0, 9],
-    [0, 4],
-  ],
-  // Over to the explorers' camp.
-  [
-    [0, 9.5],
-    [4, 10],
-    [8, 9.6],
-  ],
-  // North out of the plaza toward the waterfall.
-  [
-    [-3, -8],
-    [-3.6, -14],
-    [-3.4, -24],
-  ],
-];
+/**
+ * Plants many copies of cached models with one draw per model and map
+ * square, so what the camera can't see costs nothing.
+ */
+class Kit {
+  private beds = new Map<string, { geo: THREE.BufferGeometry; mat: THREE.Material; shadow: boolean; spots: Spot[] }>();
 
-const hex = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
-
-/** Fixed-seed ground texture: jungle floor, the stone plaza, the river and the trail. */
-function groundTexture(spaces: Space[], rand: () => number): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = c.height = GROUND_PX;
-  const g = c.getContext('2d')!;
-  const k = GROUND_PX / GROUND;
-  const px = (v: number) => (v + GROUND / 2) * k;
-  g.fillStyle = hex(GRASS);
-  g.fillRect(0, 0, GROUND_PX, GROUND_PX);
-  g.lineCap = 'round';
-  g.lineJoin = 'round';
-
-  // Soft blotches: deep shade under the canopy, sunny clearings, bare earth.
-  for (let i = 0; i < 110; i++) {
-    const x = (rand() * 2 - 1) * 56;
-    const z = (rand() * 2 - 1) * 56;
-    const r = (2 + rand() * 7) * k;
-    const grad = g.createRadialGradient(px(x), px(z), 0, px(x), px(z), r);
-    const roll = rand();
-    const col = roll < 0.45 ? '128,204,146' : roll < 0.8 ? '184,234,172' : '222,206,156';
-    grad.addColorStop(0, `rgba(${col},0.7)`);
-    grad.addColorStop(0.7, `rgba(${col},0.4)`);
-    grad.addColorStop(1, `rgba(${col},0)`);
-    g.fillStyle = grad;
-    g.beginPath();
-    g.ellipse(px(x), px(z), r, r * (0.6 + rand() * 0.4), rand() * 3, 0, Math.PI * 2);
-    g.fill();
+  plant(key: string, build: () => Model, mat: THREE.Material, spots: Spot[], shadow = true): void {
+    if (!spots.length) return;
+    let bed = this.beds.get(key);
+    if (!bed) this.beds.set(key, (bed = { geo: cachedModel(`jungle:${key}`, build).geometry, mat, shadow, spots: [] }));
+    bed.spots.push(...spots);
   }
 
-  const stroke = (path: Path, width: number, color: string) => {
-    g.strokeStyle = color;
-    g.lineWidth = width * k;
-    g.beginPath();
-    path.forEach(([x, z], i) => (i ? g.lineTo(px(x), px(z)) : g.moveTo(px(x), px(z))));
-    g.stroke();
-  };
-
-  // The river: sandy banks, deep water, a lighter current down the middle.
-  const river: Path = riverSamples.map((p) => [p.x, p.z]);
-  stroke(river, RIVER_HALF * 2 + 1.6, '#e6d6a4');
-  stroke(river, RIVER_HALF * 2, '#6cc4e4');
-  stroke(river, RIVER_HALF * 1.1, '#86d4ee');
-  // Plunge pool at the foot of the falls.
-  for (const [r, col] of [
-    [5.4, '#e6d6a4'],
-    [4.6, '#6cc4e4'],
-    [3, '#86d4ee'],
-  ] as const) {
-    g.fillStyle = col;
-    g.beginPath();
-    g.ellipse(px(-8), px(-30), r * 1.3 * k, r * k, 0, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  // Stone plaza round the temple, laid in flagstones with a few gone to grass.
-  const [tx, tz] = TEMPLE;
-  const PW = 10;
-  const PD = 8.6;
-  g.save();
-  g.beginPath();
-  g.ellipse(px(tx), px(tz), PW * k, PD * k, 0, 0, Math.PI * 2);
-  g.clip();
-  g.fillStyle = '#d6c09c';
-  g.fillRect(0, 0, GROUND_PX, GROUND_PX);
-  const tile = 1.4;
-  for (let x = tx - PW; x < tx + PW; x += tile) {
-    for (let z = tz - PD; z < tz + PD; z += tile) {
-      const roll = rand();
-      g.fillStyle = roll < 0.12 ? hex(GRASS) : roll < 0.4 ? '#e6d2ae' : roll < 0.55 ? '#c4d8a4' : '#eedcbc';
-      g.fillRect(px(x) + 2, px(z) + 2, tile * k - 4, tile * k - 4);
-    }
-  }
-  g.restore();
-
-  // Flagstone causeways.
-  for (const r of ROADS) stroke(r, 3.6, '#c8b088');
-  for (const r of ROADS) stroke(r, 3.1, '#e6d2ae');
-  for (const r of ROADS) {
-    for (let i = 1; i < r.length; i++) {
-      const [ax, az] = r[i - 1];
-      const [bx, bz] = r[i];
-      const len = Math.hypot(bx - ax, bz - az);
-      for (let d = 0.7; d < len; d += 1.1) {
-        const x = ax + ((bx - ax) * d) / len;
-        const z = az + ((bz - az) * d) / len;
-        g.strokeStyle = 'rgba(196,170,130,0.7)';
-        g.lineWidth = 2;
-        const nx = (-(bz - az) / len) * 1.5;
-        const nz = ((bx - ax) / len) * 1.5;
-        g.beginPath();
-        g.moveTo(px(x - nx), px(z - nz));
-        g.lineTo(px(x + nx), px(z + nz));
-        g.stroke();
+  flush(scene: THREE.Scene): void {
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    const m = new THREE.Matrix4();
+    const white = new THREE.Color(0xffffff);
+    const tint = new THREE.Color();
+    for (const { geo, mat, shadow, spots } of this.beds.values()) {
+      const squares = new Map<string, Spot[]>();
+      // Heavy models go in small squares, light ones in big squares to save draws.
+      const size = geo.getAttribute('position').count > 3000 ? 10 : 24;
+      for (const s of spots) {
+        const k = `${Math.floor(s.x / size + 0.5)}:${Math.floor(s.z / size + 0.5)}`;
+        squares.set(k, [...(squares.get(k) ?? []), s]);
+      }
+      for (const list of squares.values()) {
+        const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+        const tinted = list.some((s) => s.tint !== undefined);
+        list.forEach((s, i) => {
+          const k = s.s ?? 1;
+          mesh.setMatrixAt(i, m.compose(new THREE.Vector3(s.x, s.y ?? 0, s.z), q.setFromAxisAngle(up, s.ry ?? 0), typeof k === 'number' ? new THREE.Vector3(k, k, k) : new THREE.Vector3(...k)));
+          if (tinted) mesh.setColorAt(i, s.tint === undefined ? white : tint.setHex(s.tint));
+        });
+        mesh.castShadow = shadow;
+        mesh.receiveShadow = true;
+        scene.add(mesh);
       }
     }
   }
-
-  // The trail: packed earth linking every space.
-  const links: Path[] = [];
-  for (const s of spaces) for (const n of s.next) links.push([[s.pos.x, s.pos.z], [spaces[n].pos.x, spaces[n].pos.z]]);
-  for (const l of links) stroke(l, 3.1, '#b99a6c');
-  for (const s of spaces) {
-    g.fillStyle = '#b99a6c';
-    g.beginPath();
-    g.arc(px(s.pos.x), px(s.pos.z), 1.9 * k, 0, Math.PI * 2);
-    g.fill();
-  }
-  for (const l of links) stroke(l, 2.6, '#dcc08e');
-  for (const s of spaces) {
-    g.fillStyle = '#dcc08e';
-    g.beginPath();
-    g.arc(px(s.pos.x), px(s.pos.z), 1.65 * k, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  // Leaf litter and petals everywhere.
-  const litter = ['rgba(120,196,140,0.55)', 'rgba(220,244,200,0.55)', 'rgba(255,194,214,0.5)', 'rgba(196,170,120,0.4)', 'rgba(255,240,168,0.5)'];
-  for (let i = 0; i < 9000; i++) {
-    g.fillStyle = litter[i % litter.length];
-    const s = 1 + rand() * 2.5;
-    g.fillRect(rand() * GROUND_PX, rand() * GROUND_PX, s, s * (0.6 + rand()));
-  }
-  // Fade the edges back to plain grass so the texture meets the outer plain.
-  const edge = g.createRadialGradient(GROUND_PX / 2, GROUND_PX / 2, GROUND_PX * 0.4, GROUND_PX / 2, GROUND_PX / 2, GROUND_PX * 0.5);
-  edge.addColorStop(0, 'rgba(158,220,162,0)');
-  edge.addColorStop(1, hex(GRASS));
-  g.fillStyle = edge;
-  g.fillRect(0, 0, GROUND_PX, GROUND_PX);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  return tex;
 }
-
-function ground(spaces: Space[], rand: () => number): THREE.Group {
-  const g = new THREE.Group();
-  const plain = new THREE.Mesh(new THREE.CircleGeometry(220, 48), toon(GRASS));
-  plain.rotation.x = -Math.PI / 2;
-  plain.position.y = -0.03;
-  plain.receiveShadow = true;
-  const painted = new THREE.Mesh(new THREE.PlaneGeometry(GROUND, GROUND), toon(0xffffff, { map: groundTexture(spaces, rand) }));
-  painted.rotation.x = -Math.PI / 2;
-  painted.position.y = -0.01;
-  painted.receiveShadow = true;
-  g.add(plain, painted);
-  return g;
-}
-
-/* ------------------------------------------------------------------ */
-/* Water                                                               */
-/* ------------------------------------------------------------------ */
-
-/** Wavy white streaks on a clear background; scrolled to make water flow. */
-function streakTexture(vertical: boolean): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 256;
-  const g = c.getContext('2d')!;
-  const rand = seeded(vertical ? 0xfa11 : 0x41fe);
-  g.strokeStyle = 'rgba(255,255,255,0.9)';
-  g.lineCap = 'round';
-  for (let i = 0; i < (vertical ? 26 : 14); i++) {
-    const x = rand() * 128;
-    const y = rand() * 256;
-    const len = vertical ? 60 + rand() * 90 : 14 + rand() * 26;
-    g.lineWidth = vertical ? 3 + rand() * 5 : 2 + rand() * 3;
-    g.beginPath();
-    for (let s = 0; s <= 8; s++) {
-      const yy = y + (s / 8) * len;
-      const xx = x + Math.sin(s * 0.9 + i) * (vertical ? 1.5 : 4);
-      for (const off of [0, -256]) if (s === 0) g.moveTo(xx, yy + off);
-      g.lineTo(xx, yy);
-    }
-    g.stroke();
-    // Wrap the bottom of long streaks round to the top.
-    if (y + len > 256) {
-      g.beginPath();
-      g.moveTo(x, y - 256);
-      g.lineTo(x, y + len - 256);
-      g.stroke();
-    }
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  return tex;
-}
-
-/** A ribbon over the painted river that carries scrolling ripples. */
-function riverRibbon(): { mesh: THREE.Mesh; tex: THREE.CanvasTexture } {
-  const n = 240;
-  const pts = riverCurve.getSpacedPoints(n);
-  const pos: number[] = [];
-  const uv: number[] = [];
-  const idx: number[] = [];
-  const len = riverCurve.getLength();
-  pts.forEach((p, i) => {
-    const t = riverCurve.getTangentAt(Math.min(1, i / n));
-    const nx = -t.z;
-    const nz = t.x;
-    const w = RIVER_HALF * 0.9;
-    pos.push(p.x - nx * w, 0.03, p.z - nz * w, p.x + nx * w, 0.03, p.z + nz * w);
-    const v = ((i / n) * len) / 6;
-    uv.push(0, v, 1, v);
-    if (i < n) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
-  });
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  const tex = streakTexture(false);
-  const mesh = new THREE.Mesh(
-    geo,
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }),
-  );
-  return { mesh, tex };
-}
-
-/** The waterfall: a curtain of scrolling streaks over a blue sheet, with spray at the foot. */
-function waterfall(h: number, w: number): { group: THREE.Group; tex: THREE.CanvasTexture; spray: Smoke[] } {
-  const g = new THREE.Group();
-  const sheet = new THREE.Mesh(new THREE.PlaneGeometry(w, h), toon(0x7ccdee));
-  sheet.position.y = h / 2;
-  const tex = streakTexture(true);
-  tex.repeat.set(w / 3, h / 6);
-  const streaks = new THREE.Mesh(
-    new THREE.PlaneGeometry(w, h),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.75, depthWrite: false }),
-  );
-  streaks.position.set(0, h / 2, 0.02);
-  // The lip where the river pours over.
-  const lip = toonMesh(new THREE.CylinderGeometry(0.35, 0.35, w + 0.2, 10), 0xa8e4f8, { outline: 0.03 });
-  lip.rotation.z = Math.PI / 2;
-  lip.position.set(0, h, 0.1);
-  g.add(sheet, streaks, lip);
-  const spray: Smoke[] = [];
-  for (let i = 0; i < 3; i++) {
-    const s = new Smoke(5, 0.55, 1.8, 0.5 + i * 0.1, 0xffffff, new THREE.Vector3((i - 1) * 0.4, 0, 0.6));
-    s.group.position.set((i - 1) * w * 0.32, 0.1, 0.6);
-    g.add(s.group);
-    spray.push(s);
-  }
-  return { group: g, tex, spray };
-}
-
-/** Plank decking (and rope rails) wherever a trail link crosses the river. */
-function bridges(spaces: Space[]): THREE.Group {
-  const g = new THREE.Group();
-  const plankGeo = new THREE.BoxGeometry(2.7, 0.12, 0.3);
-  const planks: THREE.Matrix4[] = [];
-  const q = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
-  const one = new THREE.Vector3(1, 1, 1);
-  for (const s of spaces) {
-    for (const nId of s.next) {
-      const a = s.pos;
-      const b = spaces[nId].pos;
-      const dir = new THREE.Vector3().subVectors(b, a);
-      const len = dir.length();
-      dir.normalize();
-      const yaw = Math.atan2(dir.x, dir.z);
-      q.setFromAxisAngle(up, yaw);
-      const side = new THREE.Vector3(dir.z, 0, -dir.x);
-      let run: THREE.Vector3[] = [];
-      const flush = () => {
-        if (run.length > 1) {
-          const from = run[0];
-          const to = run[run.length - 1];
-          for (const sgn of [-1, 1]) {
-            const off = side.clone().multiplyScalar(1.35 * sgn);
-            for (const p of [from, to]) if (!spaces.some((sp) => Math.hypot(sp.pos.x - p.x, sp.pos.z - p.z) < 1.3)) put(g, cyl(0.08, 0.1, 1.1, BARK_DARK, 6, 0.015), p.x + off.x, 0.55, p.z + off.z);
-            const mid = from.clone().add(to).multiplyScalar(0.5).add(off);
-            const rope = put(g, cyl(0.035, 0.035, from.distanceTo(to), ROPE, 5, false), mid.x, 0.85, mid.z);
-            rope.rotation.set(Math.PI / 2, 0, 0);
-            rope.rotation.order = 'YXZ';
-            rope.rotation.y = yaw;
-          }
-        }
-        run = [];
-      };
-      for (let d = 0; d <= len; d += 0.34) {
-        const p = a.clone().addScaledVector(dir, d);
-        if (riverDist(p.x, p.z) < RIVER_HALF + 0.7) {
-          const m = new THREE.Matrix4().compose(new THREE.Vector3(p.x, 0.08 + Math.sin(d * 7) * 0.015, p.z), q, one);
-          planks.push(m);
-          run.push(p);
-        } else flush();
-      }
-      flush();
-    }
-  }
-  if (planks.length) {
-    const mesh = new THREE.InstancedMesh(plankGeo, toon(0xd9a878), planks.length);
-    planks.forEach((m, i) => mesh.setMatrixAt(i, m));
-    mesh.receiveShadow = true;
-    mesh.castShadow = true;
-    g.add(live(mesh));
-  }
-  return g;
-}
-
-/** Long mossy cliff made of stacked stone blocks, with vines hanging down. */
-function jungleCliff(len: number, h: number, rand: () => number): THREE.Group {
-  const g = new THREE.Group();
-  const bands = [0xa8c49a, 0xbcd0a8, 0x9cba90, 0xb4caa0];
-  let x = -len / 2;
-  while (x < len / 2) {
-    const w = 3 + rand() * 3;
-    const hh = h * (0.75 + rand() * 0.4);
-    const layers = 3;
-    const z0 = rand() * 1.4 - 0.7;
-    for (let i = 0; i < layers; i++) {
-      const inset = i * 0.35;
-      put(g, box(w - inset, hh / layers, 5 - inset, bands[(i + Math.floor(x * 7)) & 3], 0.05), x + w / 2, (i + 0.5) * (hh / layers), z0);
-    }
-    put(g, box(w - 0.5, 0.4, 4.2, rand() < 0.5 ? MOSS : MOSS_DARK, 0.04), x + w / 2, hh + 0.15, z0);
-    if (rand() < 0.7) put(g, vine(hh * (0.3 + rand() * 0.4), Math.floor(rand() * 9)), x + w * rand(), hh, z0 + 2.4);
-    x += w * 0.82;
-  }
-  return g;
-}
-
-/* ------------------------------------------------------------------ */
-/* Scene                                                               */
-/* ------------------------------------------------------------------ */
 
 type Flyer = Bird & { cx: number; cz: number; r: number; y: number; speed: number; phase: number };
 
-const anim = {
-  flames: [] as THREE.Object3D[],
-  glows: [] as THREE.Sprite[],
-  smokes: [] as Smoke[],
-  monkeys: [] as { pivot: THREE.Object3D; phase: number; speed: number }[],
-  birds: [] as Flyer[],
-  butterflies: [] as { obj: ReturnType<typeof butterfly>; cx: number; cz: number; phase: number }[],
-  clouds: [] as { obj: THREE.Object3D; x: number; speed: number }[],
-  idol: null as THREE.Object3D | null,
-  idolGlow: null as THREE.Sprite | null,
-  croc: null as THREE.Group | null,
-  river: null as THREE.CanvasTexture | null,
-  falls: null as THREE.CanvasTexture | null,
-};
+/** Everything that moves by the clock alone. */
+interface Life {
+  flames: THREE.Object3D[];
+  glows: THREE.Sprite[];
+  smokes: Smoke[];
+  mist: THREE.Sprite[];
+  monkeys: { pivot: THREE.Object3D; phase: number; speed: number }[];
+  birds: Flyer[];
+  butterflies: { obj: ReturnType<typeof butterfly>; cx: number; cz: number; y: number; phase: number }[];
+  clouds: { obj: THREE.Object3D; x: number; speed: number }[];
+  idolGlow: THREE.Sprite;
+  croc: ReturnType<typeof crocodile>;
+  cloth: THREE.Mesh;
+}
 
-function buildScenery(scene: THREE.Scene, spaces: Space[]): void {
-  for (const v of Object.values(anim)) if (Array.isArray(v)) v.length = 0;
+/** Built with the scenery, driven by the rules. */
+interface Stage {
+  life: Life;
+  bridges: RopeBridge[];
+  offering: THREE.Group;
+}
+
+function buildStage(scene: THREE.Scene, map: JungleMap): Stage {
+  const { spaces } = map;
   const rand = seeded(0x1a6e);
-  scene.add(ground(spaces, rand));
-
-  // Humid, green-tinged haze toward the horizon.
-  scene.fog = new THREE.Fog(0xdcf2dc, 90, 240);
-  const warm = new THREE.DirectionalLight(0xfff0b0, 0.45);
-  warm.position.set(20, 14, -25);
-  scene.add(warm);
-
-  const s = new THREE.Group();
+  const land = new Land(spaces);
+  const kit = new Kit();
+  const stone = new RuinMaterial();
+  const cleanStone = new RuinMaterial(0.55);
+  const leaves = new FoliageMaterial(0.022);
+  const crowns = new FoliageMaterial(0.012);
+  const plain = cachedModel('jungle:crate', crate).material as THREE.Material;
+  const shades: Shade[] = [];
   const zones: [number, number, number][] = [];
-  const place = <T extends THREE.Object3D>(o: T, x: number, z: number, ry = 0, r = 0): T => {
-    put(s, o, x, 0, z, ry);
-    if (r) zones.push([x, z, r]);
-    return o;
+  const [tx, tz] = TEMPLE;
+  const life: Partial<Life> & Pick<Life, 'flames' | 'glows' | 'smokes' | 'mist' | 'monkeys' | 'birds' | 'butterflies' | 'clouds'> = {
+    flames: [], glows: [], smokes: [], mist: [], monkeys: [], birds: [], butterflies: [], clouds: [],
   };
 
-  // --- The temple and its plaza --------------------------------------
-  const [tx, tz] = TEMPLE;
-  const temple = pyramid();
-  place(temple.group, tx, tz, 0, 8.5);
-  anim.idol = temple.idol;
-  anim.idolGlow = temple.glows[0];
-  anim.glows.push(...temple.glows.slice(1));
-  anim.flames.push(...temple.flames);
-  // Columns standing round the plaza, a couple of them toppled.
-  const cols: [number, number, boolean][] = [
-    [-8.6, -6, false],
-    [-9.4, -1, true],
-    [-8.4, 3.6, false],
-    [8.6, -6, true],
-    [9.3, -1, false],
-    [8.4, 3.6, false],
-    [-4.5, -9.8, false],
-    [4.5, -9.8, true],
-  ];
-  cols.forEach(([x, z, broken], i) => place(column(broken ? 3.2 : 3.4, broken, i), x, z, i, 1));
-  place(fallenColumn(3.2), -6.4, -9.6, 0.5, 2);
-  place(fallenColumn(2.6), 10.4, 1.8, 1.4, 1.6);
-  place(rubble(rand, 6), 7, -8.4, 0, 1.5);
-  place(rubble(rand, 4), -7.2, 5.6, 0, 1.2);
-  // Serpent guardians on the north side.
-  place(serpentStatue(), -3.5, -11.2, 0.4, 1.2);
-  place(serpentStatue(), 3.5, -11.2, -0.4, 1.2);
-
-  // --- The causeway and the gate arch --------------------------------
-  zones.push([0, 9, 2.2], [0, 6, 2.2], [0, 12, 2.2], [4, 10, 1.6]);
-  const sign = signPlane('JADE TEMPLE', 3.6, 0.62, '#e8a080', '#fff6e6', 30);
-  place(ruinArch(3.8, 3.2, sign), 0, 9.2);
-  zones.push([-2.4, 9.2, 1], [2.4, 9.2, 1]);
-  for (const x of [-2.6, 2.6]) {
-    const b = fireBowl();
-    place(b.group, x, 12.2);
-    anim.flames.push(b.flame);
-    anim.glows.push(b.glow);
-  }
-
-  // --- Explorers' camp (south-east, inside the loop) -----------------
-  place(tent(), 9.4, 7.4, -0.5, 2.4);
-  place(tent(0xbfe0f0), 12.6, 9.6, -0.9, 2);
-  const fire = campfire();
-  place(fire.group, 6.4, 11.4, 0, 1.6);
-  anim.flames.push(fire.flame);
-  anim.glows.push(fire.glow);
-  anim.smokes.push(fire.smoke);
-  place(mapTable(), 11.4, 12.4, 0.2, 1);
-  place(crate(), 6.4, 7.4, 0.3, 0.6);
-  place(crate(0.55), 7.1, 8.1, 0.9);
-  const stacked = place(crate(0.5), 6.35, 7.4, 0.6);
-  stacked.position.y = 0.7;
-  // Flagpole with a pennant.
-  put(s, cyl(0.05, 0.06, 3.2, BARK_DARK, 6, 0.012), 7.6, 1.6, 6.2);
-  put(s, box(0.8, 0.45, 0.04, Palette.coral, 0.01), 8.0, 2.95, 6.2);
-
-  // --- The sealed ruin path and the stone head (east) -----------------
-  place(stoneHead(), 18.4, 1.2, -0.45, 3);
-  place(column(3, false, 3), 10, 6.6, 0, 1);
-  place(column(3, true, 4), 10.4, -2.4, 0, 1);
-  place(column(3, false, 5), 15.6, -7.6, 0, 1);
-  place(rubble(rand, 5), 16, 7.6, 0, 1.4);
-  place(fallenColumn(2.8), 18.6, -5.4, 0.7, 1.6);
-
-  // --- The river side (west) ----------------------------------------
-  // Lily pads on the slower stretches.
-  for (let i = 0; i < 22; i++) {
-    const p = riverCurve.getPointAt(0.1 + rand() * 0.55);
-    const t = riverCurve.getTangentAt(0.5);
-    const off = (rand() * 2 - 1) * RIVER_HALF * 0.8;
-    const x = p.x + -t.z * off;
-    const z = p.z + t.x * off;
-    if (spaces.some((sp) => Math.hypot(sp.pos.x - x, sp.pos.z - z) < 1.8)) continue;
-    const pad = place(lilyPad(0.3 + rand() * 0.25, rand() < 0.3), x, z, rand() * 6);
-    pad.position.y = 0.06;
-  }
-  // Reeds and rocks along the banks.
-  for (let i = 0; i < 40; i++) {
-    const u = rand();
-    const p = riverCurve.getPointAt(u * 0.85);
-    const t = riverCurve.getTangentAt(u * 0.85);
-    const sgn = rand() < 0.5 ? -1 : 1;
-    const off = (RIVER_HALF + 0.4 + rand() * 0.5) * sgn;
-    const x = p.x - t.z * off;
-    const z = p.z + t.x * off;
-    if (spaces.some((sp) => Math.hypot(sp.pos.x - x, sp.pos.z - z) < 2)) continue;
-    if (rand() < 0.6) {
-      for (let j = 0; j < 3; j++) {
-        const reed = put(s, cyl(0.03, 0.04, 0.9 + rand() * 0.6, LEAF, 4, false), x + (rand() - 0.5) * 0.4, 0.5, z + (rand() - 0.5) * 0.4);
-        reed.rotation.z = (rand() - 0.5) * 0.3;
-      }
-    } else {
-      const r = put(s, toonMesh(new THREE.DodecahedronGeometry(0.4, 0), rand() < 0.5 ? STONE_MID : STONE_DARK, { outline: 0.02 }), x, 0.15, z);
-      r.scale.set(1, 0.6, 1);
+  /** Sets one piece on the ground, keeps plants off it and darkens the soil beneath. */
+  const set = (key: string, build: () => Model, mat: THREE.Material, x: number, z: number, ry = 0, r = 1, s = 1, y = 0) => {
+    kit.plant(key, build, mat, [{ x, y, z, ry, s }]);
+    if (r) {
+      zones.push([x, z, r]);
+      shades.push({ x, z, r: r * 1.35, k: 0.55 });
     }
+  };
+
+  // Humid air: everything far off sinks into pale green light.
+  scene.fog = new THREE.Fog(0xcfe6c4, 70, 210);
+  const back = new THREE.DirectionalLight(0xffd890, 0.7);
+  back.position.set(-14, 12, -22);
+  scene.add(back);
+
+  // --- Tiles and bridges ---------------------------------------------
+  // Tiles that ride on a bridge are drawn by the bridge, and nothing hangs in the air
+  // over the slide, the river or the tunnel.
+  const aloft = new Set(map.bridges.map((b) => b.mid));
+  const solid = spaces.filter((s) => !aloft.has(s.id));
+  const seat = new Map(solid.map((s, i) => [s.id, i]));
+  const stones = (s: Space) => (s.id === map.tunnel ? [] : s.next.filter((n) => seat.has(n) && Math.abs(spaces[n].pos.y - s.pos.y) < 1));
+  scene.add(buildSpaces(solid.map((s, i) => ({ ...s, id: i, next: stones(s).map((n) => seat.get(n)!) }))));
+  const bridges = map.bridges.map((b, i) => new RopeBridge(spaces[b.from].pos, spaces[b.to].pos, spaces[b.mid], i));
+  for (const b of bridges) scene.add(b.group);
+
+  // --- The temple -----------------------------------------------------
+  const temple = new THREE.Mesh(cachedModel('jungle:temple', ruins.temple).geometry, cleanStone);
+  temple.castShadow = temple.receiveShadow = true;
+  temple.position.set(tx, 0, tz);
+  scene.add(temple);
+  shades.push({ x: tx, z: tz - 8, r: 13, k: 0.7 }, { x: tx - 5, z: tz - 6, r: 8, k: 0.5 }, { x: tx + 6, z: tz - 6, r: 8, k: 0.5 });
+  kit.plant('fig', ruins.figRoots, crowns, [{ x: tx, z: tz }]);
+  const [fx, fy, fz] = ruins.FIG;
+  kit.plant('figcrown', () => flora.figCrown(), crowns, [{ x: tx + fx + 0.3, y: fy + 2.5, z: tz + fz - 0.3 }]);
+  const [dx, dy, dz] = ruins.SHRINE_DOOR;
+  const idol = new THREE.Mesh(cachedModel('jungle:idol', ruins.idol).geometry, plain);
+  idol.position.set(tx + dx, dy + 0.18, tz + dz - 0.35);
+  idol.castShadow = true;
+  scene.add(idol);
+  life.idolGlow = glowSprite(0x58ffc8, 2.6, 0.35);
+  life.idolGlow.position.set(tx + dx, dy + 1, tz + dz + 0.4);
+  scene.add(life.idolGlow);
+  const jadeLight = new THREE.PointLight(0x4dffc0, 14, 7, 1.8);
+  jadeLight.position.set(tx, dy + 1.3, tz + dz + 0.7);
+  scene.add(jadeLight);
+  const offering = new THREE.Group();
+  offering.position.set(tx + 1.55, dy, tz - 10.6);
+  scene.add(offering);
+  kit.plant('dish', ruins.offeringDish, plain, [{ x: tx + 1.55, y: dy, z: tz - 10.45 }]);
+
+  // Water spills from the shrine's spring down the eastern terraces into a basin.
+  const spill: [number, number, number][] = [];
+  const ledges = ruins.TIERS.map((t) => t.front);
+  spill.push([TERRACE_H * 3 + 0.06, -11.4, 0]);
+  for (let i = 2; i >= 0; i--) {
+    const y = TERRACE_H * (i + 1);
+    spill.push([y + 0.05, ledges[i] - 0.1, 0.1], [y - 0.08, ledges[i] + 0.2, 0.15]);
+    for (let k = 1; k <= 5; k++) spill.push([y - 0.08 - (TERRACE_H - 0.1) * (k / 5) ** 1.3, ledges[i] + 0.22 + 0.16 * Math.sqrt(k / 5), 0.2 + 0.7 * (k / 5) ** 2]);
+    if (i) for (let k = 1; k <= 3; k++) spill.push([y - TERRACE_H + 0.05, ledges[i] + 0.4 + k * 0.75, 0.7 - k * 0.2]);
   }
-  s.add(bridges(spaces));
+  const cascade = curtain(0.75, spill, 0.03, 0x2fb8a0);
+  cascade.position.set(tx + 3.05, 0, tz);
+  scene.add(cascade);
+  kit.plant('basin', () => ruins.basin(2.2, 1.1), stone, [{ x: tx + 3.45, z: tz - 0.72 }]);
+  const pool = basinWater(2.2, 1.1);
+  pool.position.set(tx + 3.45, 0.24, tz - 0.72);
+  scene.add(pool);
+  zones.push([tx + 3.45, tz - 0.6, 1.9]);
 
-  // --- North: the cliffs and the waterfall -----------------------------
-  const cliff = jungleCliff(150, 10, rand);
-  cliff.position.set(0, 0, CLIFF_Z - 2.5);
-  s.add(cliff);
-  const falls = waterfall(10, 4.4);
-  falls.group.position.set(-8, 0, CLIFF_Z + 0.15);
-  scene.add(falls.group);
-  anim.falls = falls.tex;
-  anim.smokes.push(...falls.spray);
-  for (const [x, z] of [
-    [-11.6, -29.5],
-    [-4.6, -29.2],
-    [-12.8, -27.4],
-  ]) {
-    const r = place(toonMesh(new THREE.DodecahedronGeometry(0.8, 0), STONE_MID, { outline: 0.03 }), x, z, rand() * 3);
-    r.position.y = 0.3;
-    r.scale.set(1, 0.7, 1);
-  }
-  zones.push([-8, -29, 6]);
-  // The overgrown watchtower in the north-east.
-  place(ruinTower(), 13, -24.5, -0.2, 4);
-  place(ruinArch(3, 2.8), -24, -21, 0.5, 3);
-  place(rubble(rand, 6), 22, -21, 0, 2);
-  place(serpentStatue(), 4.5, -23, -0.3, 1.4);
-
-  // --- West and east fringes -----------------------------------------
-  place(ruinArch(3.2, 3), -31, 4, Math.PI / 2 - 0.2, 3);
-  place(stoneHead(), 32, -10, -0.9, 3.5).scale.setScalar(0.8);
-  place(rubble(rand, 5), 30, 14, 0, 2);
-
-  // --- Horizon: karst pillars and far hills ----------------------------
-  for (const [x, z, w, h] of [
-    [-40, -46, 5, 22],
-    [-28, -52, 4, 28],
-    [-14, -58, 6, 20],
-    [10, -56, 4.5, 26],
-    [26, -50, 5.5, 18],
-    [42, -42, 4, 24],
-    [54, -20, 5, 16],
-    [-54, -18, 4.5, 18],
-    [-50, 22, 5, 14],
-    [52, 24, 4, 12],
-  ]) {
-    place(karst(w, h, rand), x, z, rand() * 3);
-  }
-  const far = [0x9fd4b0, 0xb0d8c8, 0x8fcaa8, 0xb8dcc0];
-  for (let i = 0; i < 26; i++) {
-    const a = Math.PI * 0.95 + (i / 25) * Math.PI * 1.1 + (rand() - 0.5) * 0.08;
-    const r = 120 + rand() * 40;
-    const w = 12 + rand() * 16;
-    const h = 14 + rand() * 24;
-    const m = put(new THREE.Group(), toonMesh(new THREE.ConeGeometry(w, h, 7), far[i % 4], { outline: false }), 0, h / 2, 0);
-    place(m, Math.cos(a) * r, Math.sin(a) * r, rand() * 3);
-  }
-
-  // --- The jungle -----------------------------------------------------
-  const nearRoad = (x: number, z: number) =>
-    ROADS.some((r) =>
-      r.slice(1).some(([bx, bz], i) => {
-        const [ax, az] = r[i];
-        const dx = bx - ax;
-        const dz = bz - az;
-        const u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
-        return Math.hypot(x - ax - dx * u, z - az - dz * u) < 2.2;
-      }),
-    );
-  const wet = (x: number, z: number) => riverDist(x, z) < RIVER_HALF + 1 || (z < CLIFF_Z + 3.5 && z > CLIFF_Z - 6);
-  const blocked = (x: number, z: number) => wet(x, z) || nearRoad(x, z) || zones.some(([zx, zz, r]) => Math.hypot(x - zx, z - zz) < r);
-  // Tall things must not stand just in front of (camera side of) a space.
-  const screens = (x: number, z: number, reach: number) => spaces.some((sp) => Math.abs(sp.pos.x - x) < 3.2 && z - sp.pos.z > 0 && z - sp.pos.z < reach);
-  const pick = (n: number, clearance: number, extent = 50, reject?: (x: number, z: number) => boolean) =>
-    scatter(rand, spaces, { count: n, extent, clearance, reject: (x, z) => blocked(x, z) || !!reject?.(x, z) });
-
-  // Big canopy trees, thickest outside the loop.
-  for (const [x, z] of pick(70, 3.6, 52, (x, z) => screens(x, z, 8) || z > 22 || Math.hypot(x / 24, z / 16.5) < 0.85)) {
-    const sz = 0.9 + rand() * 0.6;
-    place(canopyTree(sz, Math.floor(rand() * 5), rand), x, z, rand() * 6);
-    zones.push([x, z, 2.2 * sz]);
-    // Some trees have a monkey swinging from them.
-    if (anim.monkeys.length < 5 && rand() < 0.4 && Math.abs(x) < 32 && z > -28) {
-      const m = swingingMonkey(1.6, [0xb98a62, 0xc8a07a, 0x9a7a62][anim.monkeys.length % 3]);
-      m.position.set(x + 1.1 * sz, 3.4 * sz - 0.1, z + 0.7 * sz);
-      scene.add(m);
-      anim.monkeys.push({ pivot: m, phase: rand() * 6, speed: 1.4 + rand() * 0.6 });
+  // Braziers by the stairs and the shrine.
+  const brazier = (x: number, y: number, z: number, s = 1) => {
+    kit.plant('brazier', ruins.brazier, cleanStone, [{ x, y, z, s }]);
+    const f = flame(s);
+    f.position.set(x, y + 1.02 * s, z);
+    const g = fireGlow(1.7 * s);
+    g.position.set(x, y + 1.35 * s, z);
+    scene.add(f, g);
+    life.flames.push(f);
+    life.glows.push(g);
+  };
+  brazier(tx - 2.7, 0, tz + 0.25);
+  brazier(tx + 5.6, 0, tz - 0.35);
+  for (const x of [-1.75, 1.75]) brazier(tx + x, TERRACE_H * 3, tz - 11.55, 0.8);
+  for (const x of [-2.4, 2.35]) brazier(tx + x, TERRACE_H * 2, tz - 7.95, 0.72);
+  // Vines pouring over the ledges.
+  ruins.TIERS.forEach((t, i) => {
+    for (let x = -t.w / 2 + 0.7; x < t.w / 2 - 0.5; x += 1.3 + rand() * 1.5) {
+      if (Math.abs(x) < 2.4 || (x > 2.2 && x < 4.4)) continue;
+      const vine = Math.floor(rand() * 3);
+      kit.plant(`curtain${vine}`, () => flora.vineCurtain(vine), leaves, [{ x: tx + x, y: TERRACE_H * (i + 1) - 0.02, z: tz + t.front + 0.24, s: 0.7 + rand() * 0.45 }]);
     }
-  }
-  // Palms dotted through the loop and along the river.
-  for (const [x, z] of pick(16, 3.8, 30, (x, z) => screens(x, z, 6))) {
-    place(palmTree(2.6 + rand() * 1.4), x, z, rand() * 6);
-    zones.push([x, z, 1.4]);
-  }
-  for (const [x, z] of pick(40, 3.1, 50)) {
-    place(bigLeaf(0.7 + rand() * 0.5, rand), x, z, rand() * 6);
-    zones.push([x, z, 1.2]);
-  }
-  for (const [x, z] of pick(70, 2.1, 50)) {
-    place(fern(0.7 + rand() * 0.6, rand() < 0.5 ? LEAF : MOSS_DARK), x, z, rand() * 6);
-    zones.push([x, z, 0.8]);
-  }
-  for (const [x, z] of pick(22, 2, 40)) {
-    const caps = [Palette.coral, Palette.lavender, Palette.butter, 0xff9ab8];
-    place(mushroom(0.8 + rand() * 0.8, caps[Math.floor(rand() * caps.length)]), x, z, rand() * 6);
-  }
-  const rockGeo = new THREE.DodecahedronGeometry(0.6, 0);
-  for (const [x, z] of pick(18, 2.6)) {
-    const r = place(toonMesh(rockGeo, rand() < 0.5 ? STONE_MID : 0xb8c4a8, { outline: 0.03 }), x, z, rand() * 6);
-    const sc = 0.6 + rand() * 1;
-    r.scale.set(sc, sc * 0.7, sc);
-    r.position.y = 0.2 * sc;
-    if (rand() < 0.5) put(s, box(sc * 0.8, 0.06, sc * 0.6, MOSS, 0.01), x, 0.42 * sc, z);
-  }
-  // Undergrowth as instanced batches.
-  scene.add(instanced(new THREE.ConeGeometry(0.22, 0.7, 5), LEAF, pick(160, 2.1, 54).map(([x, z]) => ({ x, y: 0.3, z, s: 0.6 + rand() * 0.7, ry: rand() * 6 }))));
-  scene.add(instanced(new THREE.ConeGeometry(0.2, 0.5, 4), 0x8fd49a, pick(120, 2.1, 54).map(([x, z]) => ({ x, y: 0.22, z, s: 0.6 + rand() * 0.6, ry: rand() * 6 }))));
-  scene.add(instanced(new THREE.SphereGeometry(0.45, 10, 8), 0x86d09a, pick(50, 2.6, 54).map(([x, z]) => ({ x, y: 0.3, z, s: 0.6 + rand() * 0.7, ry: rand() * 6, sy: 0.75 }))));
-  scene.add(instanced(new THREE.SphereGeometry(0.15, 8, 6), Palette.rose, pick(50, 2.1).map(([x, z]) => ({ x, y: 0.12, z, s: 0.8 + rand() * 0.5 }))));
-  scene.add(instanced(new THREE.SphereGeometry(0.14, 8, 6), Palette.butter, pick(40, 2.1).map(([x, z]) => ({ x, y: 0.1, z, s: 0.8 + rand() * 0.5 }))));
-  scene.add(instanced(new THREE.SphereGeometry(0.14, 8, 6), Palette.lavender, pick(30, 2.1).map(([x, z]) => ({ x, y: 0.1, z, s: 0.8 + rand() * 0.5 }))));
-
-  // Trees on top of the cliff.
-  for (let x = -70; x < 70; x += 4 + rand() * 4) {
-    if (Math.abs(x + 8) < 4) continue;
-    const t = canopyTree(0.8 + rand() * 0.5, Math.floor(rand() * 5), rand);
-    put(s, t, x, 10 + rand(), CLIFF_Z - 3 - rand() * 3, rand() * 6);
-  }
-
-  scene.add(bake(s));
-
-  // --- Moving things ---------------------------------------------------
-  const ribbon = riverRibbon();
-  scene.add(ribbon.mesh);
-  anim.river = ribbon.tex;
-  anim.croc = crocodile();
-  scene.add(anim.croc);
-  const flyers: [number, number, number][] = [
-    [Palette.coral, 0x5fc0ff, Palette.butter],
-    [0x4a4060, 0x4a4060, 0xffa040],
-    [0x5fd39a, Palette.butter, Palette.coral],
-    [Palette.sky, Palette.butter, Palette.ink],
-  ];
-  flyers.forEach(([body, wing, beak], i) => {
-    const b = bird(body, wing, beak);
-    b.group.scale.setScalar(1.2);
-    scene.add(b.group);
-    anim.birds.push({ ...b, cx: [-14, 16, 0, 26][i], cz: [-20, -20, 0, 8][i], r: 5 + i * 2.5, y: 9 + i * 1.2, speed: [-0.35, 0.3, 0.22, -0.28][i], phase: i * 1.7 });
   });
-  const wingColors = [Palette.rose, Palette.butter, 0x8fd8ff, Palette.lavender, 0xffb070];
-  for (let i = 0; i < 10; i++) {
-    const b = butterfly(wingColors[i % wingColors.length]);
-    scene.add(b.group);
-    const [cx, cz] = [
-      [6, 12],
-      [-4, 7],
-      [12, -6],
-      [-10, -8],
-      [16, 4],
-      [-18, 4],
-      [3, -12],
-      [-6, 19],
-      [20, 16],
-      [-20, -14],
-    ][i];
-    anim.butterflies.push({ obj: b, cx, cz, phase: i * 1.3 });
+
+  // --- The slide ------------------------------------------------------
+  const chute = new THREE.Mesh(cachedModel('jungle:slide', () => ruins.slide(slidePath)).geometry, stone);
+  chute.castShadow = chute.receiveShadow = true;
+  scene.add(chute, slideWater());
+  const slidePts = slidePath.getSpacedPoints(40);
+  const nearSlide = (x: number, z: number) => slidePts.some((p) => Math.hypot(p.x - x, p.z - z) < 1.7);
+  for (const p of slidePts) if (p.y < 5) shades.push({ x: p.x - p.y * 0.4, z: p.z - p.y * 0.3, r: 1.5, k: 0.12 });
+
+  // --- Terrace in front, and ruins about the place ----------------------
+  for (const [x, z, kind] of [[10.3, -8.6, 1], [12.6, -9, 2], [15, -9.3, 0], [-23.4, 9.6, 2], [28.6, 6.6, 3], [28.8, 1.2, 1], [22.6, 14.4, 2], [-19.6, 17, 3]]) {
+    set(`column${kind}`, () => ruins.column(kind), stone, x, z, rand() * 6, 0.85);
   }
+  set('fallen', ruins.fallenColumn, stone, 18.2, -4.6, 0.25, 1.7);
+  set('fallen', ruins.fallenColumn, stone, 28.6, -5.4, 1.1, 1.9);
+  set('fallen', ruins.fallenColumn, stone, -10.4, 5.9, -0.25, 1.5, 0.85);
+  for (const [x, z, k, ry] of [[-11.6, -10.9, 0, 0.4], [18.6, -9.6, 1, 0.2], [22.6, -1.4, 2, 1], [-19.6, 10.2, 1, 2], [28.9, 10.4, 0, 0.3], [14.4, 5.7, 1, 0.4]]) set(`rubble${k}`, () => ruins.rubble(k), stone, x, z, ry, 1.5, 0.9);
+  set('wyrm', ruins.wyrmStatue, stone, 14.3, -3.9, -0.3, 1.1, 0.85);
+  set('wyrm', ruins.wyrmStatue, stone, -11.4, 14.1, 0.5, 1.1, 0.9);
+  set('keeper', ruins.keeperStatue, stone, -22.4, 2.7, 0.32, 2.7, 1);
+  set('tower', ruins.watchtower, stone, 18.9, -12.6, -0.2, 3, 1);
+  set('gateway', () => ruins.gateway(3.4, 2.5, true), stone, -1.2, 12.9, 0, 0, 1);
+  zones.push([-3.2, 12.9, 1.1], [-1.2, 11.9, 1.6], [0.8, 12.9, 1.1]);
+  shades.push({ x: -1.2, z: 12.6, r: 3, k: 0.35 });
+  const plate = nameplate('JADE TEMPLE', 4.1, 0.6);
+  plate.position.set(-1.2, 3.16, 12.9 + 0.54);
+  scene.add(plate);
+  const t = spaces[map.tunnel].pos;
+  set('tunnel', ruins.tunnelMouth, stone, t.x + 3.4, t.z - 0.7, -0.72, 2.3, 0.95);
+
+  // The bridge that always holds.
+  const [wb, beach] = [new THREE.Vector3(-17.4, 0, 7.2), spaces[map.beach].pos];
+  kit.plant('stonebridge', () => ruins.stoneBridge(5.4), cleanStone, [{ x: wb.x + (beach.x - wb.x) * 0.58, z: wb.z + (beach.z - wb.z) * 0.58, ry: Math.atan2(beach.x - wb.x, beach.z - wb.z) }]);
+
+  // Flagstones, each a real slab.
+  const slabs = flagstones();
+  kit.plant('slab', () => new Model().add(bevelBox(1, 0.16, 1, 0.035, 2), 0xffffff, { finish: 'stone' }), new RuinMaterial(0.5), slabs.map((s) => ({ x: s.x, y: -0.045 + s.tone * 0.03, z: s.z, ry: s.ry, s: [s.w, 1, s.d] as [number, number, number], tint: [0xb39a6c, 0xa28a5e, 0xc2ab7e, 0x93805a][Math.floor(s.tone * 4)] })), false);
+
+  // --- The camp -------------------------------------------------------
+  const camp = (o: THREE.Object3D, x: number, z: number, ry: number, r: number) => {
+    o.position.set(x, land.height(x, z), z);
+    o.rotation.y = ry;
+    scene.add(o);
+    zones.push([x, z, r]);
+    shades.push({ x, z, r: r * 1.3, k: 0.5 });
+  };
+  camp(tent(0xe9c98c, 0xc2512f), -8.8, 13.6, 0.45, 1.8);
+  camp(tent(0x6fa39a, 0xf0e2bc), -5.4, 12.6, -0.1, 1.7);
+  camp(cachedModel('jungle:fire', campfire), -7.4, 21, 0.4, 2.1);
+  const fire = flame(1.35);
+  fire.position.set(-7.4, 0.14, 21);
+  const fireLight = fireGlow(2.6);
+  fireLight.position.set(-7.4, 0.6, 21);
+  const smoke = new Smoke(5, 0.12, 2, 0.32, 0xcfd2c8, new THREE.Vector3(0.3, 0, -0.2));
+  smoke.group.position.set(-7.4, 1.4, 21);
+  scene.add(fire, fireLight, smoke.group);
+  life.flames.push(fire);
+  life.glows.push(fireLight);
+  life.smokes.push(smoke);
+  camp(cachedModel('jungle:table', mapTable), 2.4, 18.6, -0.25, 1.2);
+  camp(cachedModel('jungle:gear', gear), 4.6, 17.9, -0.5, 0.8);
+  for (const [x, z, ry, y] of [[5.9, 18.9, 0.3, 0], [6.7, 18.5, 0.8, 0], [6.25, 18.75, 0.5, 0.7], [-3.5, 14.0, 0.2, 0], [22.4, 9.2, 0.5, 0]]) kit.plant('crate', crate, plain, [{ x, z, ry, y: y + (y ? 0 : land.height(x, z)) }]);
+  zones.push([6.3, 18.7, 1.2], [-3.5, 14, 0.8], [22.4, 9.2, 0.8]);
+  const flag = pennant();
+  camp(flag.group, -3.6, 18.9, 0, 0.5);
+  life.cloth = flag.cloth;
+
+  // --- Cliffs and falls -------------------------------------------------
+  const cliff = new THREE.Mesh(cachedModel('jungle:cliffs', cliffs).geometry, stone);
+  cliff.castShadow = cliff.receiveShadow = true;
+  scene.add(cliff, waterfall());
+  for (let x = -44; x <= 42; x += 3) shades.push({ x, z: cliffLine(x) - 0.4, r: 4.2, k: 0.4 });
+  for (let i = 0; i < 9; i++) {
+    const s = glowSprite(0xe4fff4, 3, 0.2);
+    s.material.blending = THREE.NormalBlending;
+    s.userData.phase = i / 9;
+    life.mist.push(s);
+    scene.add(s);
+  }
+
+  // --- The river's own life ---------------------------------------------
+  const boulders = [0, 1, 2, 3].map((k) => () => flora.boulder(k));
+  const rocks: [number, number, number][] = [];
+  const openWater = (x: number, z: number, r: number) => spaces.every((s) => Math.hypot(s.pos.x - x, s.pos.z - z) > r + 1) && land.trail(x, z) > r + 1.5 && !nearSlide(x, z);
+  for (const [x, z, r] of [[-22.1, -20, 1], [-16.1, -20.4, 0.85], [-21.6, -18, 0.6], [-16.9, -17.6, 0.55]]) rocks.push([x, z, r]);
+  for (let i = 0; i < 90 && rocks.length < 24; i++) {
+    const u = 0.1 + rand() * 0.72;
+    const p = riverCurve.getPointAt(u);
+    const v = riverCurve.getTangentAt(u);
+    const off = (rand() < 0.5 ? -1 : 1) * (0.7 + rand() * 1.1);
+    const [x, z] = [p.x - v.z * off, p.z + v.x * off];
+    const r = 0.25 + rand() * 0.35;
+    if (openWater(x, z, r)) rocks.push([x, z, r]);
+  }
+  rocks.forEach(([x, z, r], i) => kit.plant(`boulder${i % 4}`, boulders[i % 4], stone, [{ x, z, y: WATER_Y - r * 0.35, ry: i * 2.1, s: r * 1.9 }]));
+  scene.add(land.river(rocks));
+  const pads = new FoliageMaterial(0);
+  const frogs = [0x3fae3a, 0xe2732a, 0x2a8fc0];
+  for (let i = 0, n = 0; i < 160 && n < 26; i++) {
+    const u = 0.22 + rand() * 0.6;
+    const p = riverCurve.getPointAt(u);
+    const v = riverCurve.getTangentAt(u);
+    const off = (rand() < 0.5 ? -1 : 1) * (0.5 + rand() * 1);
+    const [x, z] = [p.x - v.z * off, p.z + v.x * off];
+    if (!openWater(x, z, 0.6) || rocks.some(([a, b, r]) => Math.hypot(a - x, b - z) < r + 0.8)) continue;
+    const kind = n % 3;
+    kit.plant(`lotus${kind}`, () => flora.lotus(kind), pads, [{ x, z, y: WATER_Y + 0.01, ry: rand() * 6, s: 0.8 + rand() * 0.5 }]);
+    if (n % 6 === 2) {
+      const f = frog(frogs[Math.floor(n / 6) % 3]);
+      f.position.set(x, WATER_Y + 0.02, z);
+      f.rotation.y = rand() * 6;
+      scene.add(f);
+    }
+    n++;
+  }
+
+  // --- The jungle -------------------------------------------------------
+  const inTemple = (x: number, z: number, pad: number) => Math.abs(x - tx) < ruins.TIERS[0].w / 2 + pad && z < tz - 1 && z > tz - 16;
+  const blocked = (x: number, z: number, r: number) =>
+    land.trail(x, z) < 1.5 + r || shore(x, z) < 0.15 + r || pavedDist(x, z) < r || z < cliffLine(x) + 1 + r || inTemple(x, z, 0.4 + r) || nearSlide(x, z) || zones.some(([a, b, q]) => Math.hypot(x - a, z - b) < q + r);
+  /** True when something `h` tall at (x, z) would hide a space from the camera, which always looks from the south. */
+  const hides = (x: number, z: number, w: number, h: number) => spaces.some((s) => Math.abs(s.pos.x - x) < w + 0.8 && z > s.pos.z - 0.5 && z - s.pos.z < (h - s.pos.y) * 0.95 + 0.6);
+  const pick = (count: number, extent: number, r: number, w = 0, h = 0) => scatter(rand, spaces, { count, extent, clearance: 1.6 + r, reject: (x, z) => blocked(x, z, r) || (h > 0 && hides(x, z, w, h)) });
+  const grow = (key: string, build: () => Model, at: [number, number][], size: [number, number], mat: THREE.Material, room: number, shade: number, shadow = true) => {
+    for (const [x, z] of at) {
+      const s = size[0] + rand() * (size[1] - size[0]);
+      const spot = { x, z, y: land.height(x, z) - 0.03, ry: rand() * 6.3, s, tint: new THREE.Color().setScalar(0.86 + rand() * 0.26).getHex() };
+      kit.plant(key, build, mat, [spot], shadow);
+      if (key.startsWith('tree')) perches.push(spot);
+      if (room) zones.push([x, z, room * s]);
+      if (shade) shades.push({ x: x - shade * 0.3, z: z - shade * 0.25, r: shade * s * 1.5, k: 0.5 });
+    }
+  };
+
+  /** Trees by the path, for the monkeys. */
+  const perches: Spot[] = [];
+  // Giants round the rim, thick enough to close the map in.
+  const trees = [0, 1, 2].map((k) => () => flora.canopyTree(k));
+  for (let k = 0; k < 3; k++) {
+    grow(`tree${k}`, trees[k], pick(24, 44, 1.1, 2.9, 6.2), [0.95, 1.4], crowns, 1.25, 2.2);
+  }
+  // A few hand-placed ones frame the usual camera view.
+  for (const [x, z, k] of [[-31, -8, 0], [31.5, -9, 1], [-31, 9, 2], [32, 13, 0], [24, -15, 2], [-27, -14, 1], [12, -21, 0], [-10.5, -21, 2]]) if (!blocked(x, z, 0.6)) grow(`tree${k}`, trees[k], [[x, z]], [1.1, 1.35], crowns, 1.25, 2.2);
+  for (let x = -43; x < 42; x += 2.6 + rand() * 1.4) {
+    if (Math.abs(x - FALLS_X) < 3.4) continue;
+    const k = Math.floor(rand() * 3);
+    kit.plant(`tree${k}`, trees[k], crowns, [{ x, z: cliffLine(x) - 3.6 - rand() * 2.5, y: CLIFF_TOP - 0.5, ry: rand() * 6, s: 0.8 + rand() * 0.45 }]);
+  }
+  kit.plant('tree1', trees[1], crowns, [{ x: 19.2, y: ruins.TOWER_TOP - 1.2, z: -13, s: 0.72 }]);
+  for (let k = 0; k < 2; k++) grow(`palm${k}`, () => flora.palm(k), pick(9, 34, 0.5, 1.4, 4.2), [0.85, 1.1], leaves, 0.7, 1.3);
+  grow('bamboo', flora.bamboo, pick(12, 38, 0.6, 0.9, 3.8), [0.85, 1.15], leaves, 0.7, 0.9);
+  for (let k = 0; k < 2; k++) grow(`banana${k}`, () => flora.banana(k), pick(20, 36, 0.55, 0.9, 1.9), [0.8, 1.2], leaves, 0.75, 0.9);
+  grow('log', flora.fallenLog, pick(5, 28, 1.2, 1.4, 1), [0.9, 1.15], leaves, 1.2, 1.1);
+  grow('ear', flora.elephantEar, pick(34, 34, 0.45, 0.6, 1), [0.75, 1.15], leaves, 0.6, 0.6);
+  grow('heliconia', flora.heliconia, pick(26, 32, 0.35, 0.5, 1), [0.85, 1.15], leaves, 0.45, 0.45);
+  for (const [i, [petal, heart]] of [[0xff5d8f, 0xb01850], [0xffb02e, 0xe05a1a], [0xf4f0ff, 0xd070c0]].entries()) grow(`bush${i}`, () => flora.flowerBush(petal, heart), pick(16, 33, 0.45), [0.8, 1.2], leaves, 0.6, 0.6);
+  grow('fern', flora.fern, pick(110, 34, 0.2), [0.65, 1.15], leaves, 0.4, 0.45);
+  grow('bromeliad', flora.bromeliad, pick(36, 30, 0.15), [0.9, 1.4], leaves, 0.3, 0, false);
+  for (const [i, [cap, glow]] of [[0xd8452e, 0], [0x9a5cd8, 0.35], [0x35b8a4, 0.5]].entries()) grow(`shroom${i}`, () => flora.mushrooms(cap, glow), pick(8, 28, 0.15), [0.9, 1.5], plain, 0.3, 0.2, false);
+  for (let k = 0; k < 4; k++) grow(`boulder${k}`, boulders[k], pick(9, 36, 0.4), [0.7, 1.35], stone, 0.7, 0.6);
+  for (const [i, petal] of [0xffffff, 0xffd23f, 0xff8fc0, 0x9aa8ff].entries()) grow(`cover${i}`, () => flora.groundCover(petal), pick(60, 31, 0), [0.8, 1.4], leaves, 0, 0, false);
+  // Reeds along the banks.
+  const bank: Spot[] = [];
+  for (let i = 0; i < 260 && bank.length < 90; i++) {
+    const u = rand() * 0.86;
+    const p = riverCurve.getPointAt(u);
+    const v = riverCurve.getTangentAt(u);
+    const off = (rand() < 0.5 ? -1 : 1) * (2 + rand() * 0.6);
+    const [x, z] = [p.x - v.z * off, p.z + v.x * off];
+    const s = shore(x, z);
+    if (s < -0.1 || s > 0.5 || land.trail(x, z) < 1.9 || nearSlide(x, z) || z < cliffLine(x) + 0.5) continue;
+    bank.push({ x, z, y: land.height(x, z) - 0.02, ry: rand() * 6, s: 0.6 + rand() * 0.45 });
+  }
+  kit.plant('reeds', flora.reeds, leaves, bank);
+  // Pebbles where the water laps.
+  const pebbles: Spot[] = [];
+  for (let i = 0; i < 420; i++) {
+    const u = rand() * 0.86;
+    const p = riverCurve.getPointAt(u);
+    const v = riverCurve.getTangentAt(u);
+    const off = (rand() < 0.5 ? -1 : 1) * (1.6 + rand() * 1.2);
+    const [x, z] = [p.x - v.z * off, p.z + v.x * off];
+    if (land.trail(x, z) < 1.2) continue;
+    const s = 0.06 + rand() * 0.13;
+    pebbles.push({ x, z, y: land.height(x, z), ry: rand() * 6, s: [s, s * 0.6, s * 0.85], tint: [0xb8a888, 0x8e8678, 0xcfc0a0, 0x75706a][i % 4] });
+  }
+  kit.plant('pebble', () => new Model().add(new THREE.IcosahedronGeometry(1, 1), 0xffffff, { finish: 'stone', roughness: 0.5 }), plain, pebbles, false);
+  // Grass everywhere it can get a foothold, thicker away from the path.
+  const lawn: Spot[][] = [[], [], []];
+  for (let i = 0; i < 11000; i++) {
+    const [x, z] = [(rand() * 2 - 1) * 33, -22 + rand() * 45];
+    const d = land.trail(x, z);
+    if (d < 1.55 + rand() * 0.5 || shore(x, z) < 0.45 || pavedDist(x, z) < 0.05 || inTemple(x, z, 0.1) || z < cliffLine(x) + 0.6) continue;
+    if (noise2(x * 0.45 + 20, z * 0.45) < 0.3 + rand() * 0.25) continue;
+    lawn[i % 3].push({ x, z, y: land.height(x, z), ry: rand() * 6.3, s: 0.75 + rand() * 0.75, tint: new THREE.Color().setHSL(0.24 + rand() * 0.06, 0.35, 0.72 + rand() * 0.16).getHex() });
+  }
+  lawn.forEach((spots, k) => kit.plant(`grass${k}`, () => flora.grassTuft(k), leaves, spots, false));
+
+  // --- The horizon --------------------------------------------------------
+  const far = new RuinMaterial(0.5);
+  for (const [i, [x, z, s]] of [[-44, -50, 1.7], [-30, -58, 2.1], [-12, -64, 1.6], [14, -60, 2], [34, -54, 1.5], [52, -46, 1.9], [60, -18, 1.3], [-60, -20, 1.5], [-58, 24, 1.2], [60, 26, 1.1]].entries()) kit.plant(`karst${i % 3}`, () => flora.karst(i % 3), far, [{ x, z, ry: i, s: [s * (0.85 + rand() * 0.3), s, s] }]);
+  kit.flush(scene);
+
+  const ground = land.ground(shades);
+  followShadows(scene, ground.children[0] as THREE.Mesh);
+  scene.add(ground, motes());
+
+  // --- Animals --------------------------------------------------------------
+  life.croc = crocodile();
+  scene.add(life.croc.group);
+  const near = (t: Spot) => Math.min(...spaces.map((s) => Math.hypot(s.pos.x - t.x, s.pos.z - t.z)));
+  perches.sort((a, b) => near(a) - near(b));
+  for (let i = 0; i < 6; i++) {
+    const t = perches[i * 2];
+    const k = t.s as number;
+    const [x, y, z] = [t.x + (i % 2 ? 0.8 : -0.8) * k, t.y! + 3.5 * k, t.z + 1.5 * k];
+    const m = monkey([0xa8693a, 0x7a4f34, 0xc08a4c][i % 3], 1.5);
+    m.position.set(x, y, z);
+    scene.add(m);
+    life.monkeys.push({ pivot: m, phase: i * 1.9, speed: 1.3 + (i % 3) * 0.25 });
+  }
+  ([[0xe2352b, 0x1f7fd0, 0xf6e7c8], [0x1c6fd6, 0xf7b51e, 0x2a2430], [0x35a84a, 0xe8452e, 0xf3c13a], [0xf4c21f, 0x2aa7a0, 0x2a2430]] as const).forEach(([body, wing, beak], i) => {
+    const b = bird(body, wing, beak);
+    scene.add(b.group);
+    life.birds.push({ ...b, cx: [-16, 15, 0, 24][i], cz: [-10, -8, 6, 8][i], r: 5 + i * 2, y: 6.5 + i, speed: [-0.35, 0.3, 0.24, -0.28][i], phase: i * 1.7 });
+  });
+  [0x2f8fff, 0xffa01e, 0xf04c8c, 0x9a62f0, 0xffe04a].forEach((c, k) => {
+    for (let i = 0; i < 3; i++) {
+      const obj = butterfly(c);
+      scene.add(obj.group);
+      life.butterflies.push({ obj, cx: [-22, -6, 6, 14, 24][(k + i * 2) % 5] + i, cz: [14.5, 5, -5, 11, 3][(k * 2 + i) % 5], y: 1 + (i % 2) * 0.4, phase: k * 1.3 + i * 2.1 });
+    }
+  });
   for (let i = 0; i < 6; i++) {
     const c = makeCloud(2 + rand() * 1.5);
     c.position.set(0, 26 + rand() * 10, -70 - rand() * 40);
     scene.add(c);
-    anim.clouds.push({ obj: c, x: (rand() * 2 - 1) * 120, speed: 0.5 + rand() * 0.5 });
+    life.clouds.push({ obj: c, x: (rand() * 2 - 1) * 120, speed: 0.5 + rand() * 0.5 });
   }
+  return { life: life as Life, bridges, offering };
 }
 
-function updateScenery(t: number): void {
-  if (anim.idol) {
-    anim.idol.position.y = 0.1 + Math.sin(t * 1.6) * 0.06;
-    anim.idol.rotation.y = Math.sin(t * 0.7) * 0.25;
-  }
-  if (anim.idolGlow) {
-    anim.idolGlow.material.opacity = 0.55 + Math.sin(t * 2.2) * 0.2;
-    anim.idolGlow.scale.setScalar(3 + Math.sin(t * 2.2) * 0.4);
-  }
-  anim.flames.forEach((f, i) => {
-    f.scale.set(1, 0.85 + Math.sin(t * 14 + i) * 0.12 + Math.sin(t * 23 + i * 2) * 0.06, 1);
-    f.rotation.y = t * 2 + i;
+/** Clear water running down the jade slide. */
+function slideWater(): THREE.Mesh {
+  const profile: [number, number, number][] = [];
+  const pts = slidePath.getSpacedPoints(48);
+  let run = 0;
+  pts.forEach((p, i) => {
+    if (i) run += p.distanceTo(pts[i - 1]);
+    profile.push([p.y - 0.3, run, 0.05 + 0.5 * (i / 48) ** 4]);
   });
-  anim.glows.forEach((g, i) => (g.material.opacity = 0.5 + Math.sin(t * 9 + i) * 0.08 + Math.sin(t * 13 + i * 2) * 0.05));
-  for (const s of anim.smokes) s.update(t);
-  if (anim.river) anim.river.offset.y = -t * 0.35;
-  if (anim.falls) anim.falls.offset.y = t * 1.2;
-  // The croc cruises up and down the river, nosing along the current.
-  if (anim.croc) {
-    const k = (t * 0.012) % 2;
-    const u = 0.12 + (k < 1 ? k : 2 - k) * 0.6;
-    const p = riverCurve.getPointAt(u);
-    const tan = riverCurve.getTangentAt(u);
-    const dir = k < 1 ? 1 : -1;
-    anim.croc.position.set(p.x - tan.z * 0.8 * dir, 0.02 + Math.sin(t * 2) * 0.03, p.z + tan.x * 0.8 * dir);
-    anim.croc.rotation.y = Math.atan2(tan.x * dir, tan.z * dir) + Math.sin(t * 3) * 0.08;
+  const mesh = curtain(0.95, profile, 0, 0x22a88a);
+  // Bend the straight sheet along the slide.
+  const pos = mesh.geometry.getAttribute('position');
+  const cols = pos.count / pts.length;
+  for (let i = 0; i < pos.count; i++) {
+    const row = Math.floor(i / cols);
+    const t = slidePath.getTangentAt(row / 48);
+    const l = Math.hypot(t.x, t.z);
+    const x = pos.getX(i) / (1 + 0.12 * (row / pts.length));
+    pos.setXYZ(i, pts[row].x + (t.z / l) * x, pts[row].y - 0.4 + x * x * 0.55, pts[row].z - (t.x / l) * x);
   }
-  for (const m of anim.monkeys) m.pivot.rotation.z = Math.sin(t * m.speed + m.phase) * 0.7;
-  for (const b of anim.birds) flyBird(b, t, b.cx, b.cz, b.r, b.y, b.speed, b.phase);
-  for (const b of anim.butterflies) {
-    const a = t * 0.5 + b.phase;
-    const g = b.obj.group;
-    g.position.set(b.cx + Math.sin(a) * 2.2 + Math.sin(a * 2.3) * 0.6, 1.1 + Math.sin(t * 2.2 + b.phase) * 0.35, b.cz + Math.sin(a * 0.8) * 1.6);
-    g.rotation.y = Math.atan2(Math.cos(a) * 2.2, Math.cos(a * 0.8) * 1.3);
-    const flap = Math.sin(t * 18 + b.phase) * 0.9;
-    for (const w of b.obj.wings) w.rotation.z = flap * (w.userData.side as number);
-  }
-  for (const c of anim.clouds) c.obj.position.x = ((c.x + t * c.speed + 150) % 300) - 150;
+  mesh.geometry.computeVertexNormals();
+  mesh.geometry.computeBoundingSphere();
+  return mesh;
 }
 
-export function jadeTemple(): BoardDef {
-  const { spaces, startId } = layout();
-  return {
-    id: 'jungle',
-    name: 'Jade Temple',
-    spaces,
-    startId,
-    song: jungleTheme,
-    sky: [0x86d0f0, 0xf4f6c8],
-    buildScenery,
-    updateScenery,
-    happening: {
-      title: 'Monkey business!',
-      description: 'A troop of monkeys flings you through the treetops!',
-      style: 'launch',
-    },
+/** Drifting pollen and fireflies, moved entirely on the GPU. */
+function motes(): THREE.Points {
+  const rand = seeded(0x3073);
+  const n = 420;
+  const pos = new Float32Array(n * 3);
+  const seed = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    pos.set([(rand() * 2 - 1) * 32, 0.4 + rand() ** 1.5 * 7, -22 + rand() * 44], i * 3);
+    seed[i] = rand();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('seed', new THREE.BufferAttribute(seed, 1));
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { time: jungleClock },
+    vertexShader: /* glsl */ `
+      attribute float seed;
+      uniform float time;
+      varying float vGlow;
+      varying float vFly;
+      void main() {
+        vec3 p = position;
+        float a = time * (0.15 + seed * 0.25) + seed * 40.0;
+        p += vec3(sin(a) * 1.3, sin(a * 1.7 + seed * 9.0) * 0.5, cos(a * 0.8) * 1.1);
+        vFly = step(0.72, seed);
+        vGlow = mix(0.35, pow(0.5 + 0.5 * sin(time * (1.2 + seed) + seed * 60.0), 3.0) * 1.6, vFly);
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = (projectionMatrix[1][1] * mix(18.0, 42.0, vFly)) / -mv.z * 2.0;
+      }`,
+    fragmentShader: /* glsl */ `
+      varying float vGlow;
+      varying float vFly;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * 2.0;
+        float a = smoothstep(1.0, 0.0, d);
+        gl_FragColor = vec4(mix(vec3(1.0, 0.95, 0.75), vec3(0.85, 1.0, 0.3) * 2.0, vFly), a * a * vGlow);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const p = new THREE.Points(geo, mat);
+  p.frustumCulled = false;
+  return p;
+}
+
+/**
+ * The sun's shadow box is sized for the close-up camera. When the view pulls
+ * back it grows to match, so the whole temple keeps its shadows.
+ */
+function followShadows(scene: THREE.Scene, ground: THREE.Mesh): void {
+  let half = 0;
+  ground.onBeforeRender = (_r, _s, camera) => {
+    const want = Math.min(34, Math.max(15, (camera.position.y / 16) * 13.5));
+    if (Math.abs(want - half) < 0.25) return;
+    half = want;
+    const sun = scene.children.find((o): o is THREE.DirectionalLight => o instanceof THREE.DirectionalLight && o.castShadow);
+    if (!sun) return;
+    Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: -30, far: 60 });
+    sun.shadow.camera.updateProjectionMatrix();
   };
 }
 
+function updateLife(life: Life, t: number): void {
+  jungleClock.value = t;
+  life.idolGlow.material.opacity = 0.32 + Math.sin(t * 1.8) * 0.1;
+  life.flames.forEach((f, i) => {
+    f.scale.set(1 + Math.sin(t * 11 + i) * 0.07, 0.95 + Math.sin(t * 14 + i) * 0.13 + Math.sin(t * 23 + i * 2) * 0.07, 1 + Math.cos(t * 9 + i) * 0.07);
+    f.rotation.set(Math.sin(t * 5 + i) * 0.07, t * 2 + i, Math.cos(t * 4 + i) * 0.07);
+  });
+  life.glows.forEach((g, i) => (g.material.opacity = 0.26 + Math.sin(t * 9 + i) * 0.05 + Math.sin(t * 13 + i * 2) * 0.04));
+  for (const s of life.smokes) s.update(t);
+  for (const m of life.mist) {
+    const k = (t * 0.16 + (m.userData.phase as number)) % 1;
+    const a = (m.userData.phase as number) * 40;
+    m.position.set(FALLS_X + Math.sin(a) * 2.4, WATER_Y + 0.4 + k * 2.6, -20.6 + Math.cos(a) * 0.8 + k * 1.6);
+    m.scale.setScalar(1.8 + k * 3.2);
+    m.material.opacity = Math.sin(k * Math.PI) * 0.26;
+  }
+  // The croc patrols the slow southern bend, nose first both ways.
+  {
+    const k = (t * 0.022) % 2;
+    const [a, b] = [riverAt(18, 7.6), riverAt(-12, 10.7)];
+    const u = a + (k < 1 ? k : 2 - k) * (b - a);
+    const dir = k < 1 ? 1 : -1;
+    const p = riverCurve.getPointAt(u);
+    const tan = riverCurve.getTangentAt(u);
+    // Turn round smoothly at each end.
+    const near = Math.min(k % 1, 1 - (k % 1));
+    const { group, tail } = life.croc;
+    group.position.set(p.x, WATER_Y - 0.02 + Math.sin(t * 1.4) * 0.02 - Math.max(0, 0.02 - near) * 22, p.z);
+    group.rotation.y = Math.atan2(tan.x * dir, tan.z * dir) + Math.sin(t * 1.9) * 0.06;
+    tail.forEach((j, i) => (j.rotation.y = Math.sin(t * 1.9 - i * 0.9) * 0.24));
+  }
+  for (const m of life.monkeys) m.pivot.rotation.set(Math.sin(t * m.speed * 0.7 + m.phase) * 0.12, 0, Math.sin(t * m.speed + m.phase) * 0.45);
+  for (const b of life.birds) flyBird(b, t, b.cx, b.cz, b.r, b.y, b.speed, b.phase);
+  for (const b of life.butterflies) {
+    const a = t * 0.5 + b.phase;
+    const g = b.obj.group;
+    g.position.set(b.cx + Math.sin(a) * 2.2 + Math.sin(a * 2.3) * 0.6, b.y + Math.sin(t * 2.2 + b.phase) * 0.35, b.cz + Math.sin(a * 0.8) * 1.6);
+    g.rotation.y = Math.atan2(Math.cos(a) * 2.2, Math.cos(a * 0.8) * 1.3);
+    const flap = 0.35 + Math.sin(t * 15 + b.phase) * 0.85;
+    for (const w of b.obj.wings) w.rotation.z = flap * (w.userData.side as number);
+  }
+  for (const c of life.clouds) c.obj.position.x = ((c.x + t * c.speed + 150) % 300) - 150;
+  const pos = (life.cloth.geometry as THREE.PlaneGeometry).getAttribute('position');
+  for (let i = 0; i < pos.count; i++) pos.setZ(i, Math.sin(t * 5 - pos.getX(i) * 4.5) * 0.13 * pos.getX(i));
+  pos.needsUpdate = true;
+  life.cloth.geometry.computeVertexNormals();
+}
+
+export function jadeTemple(): BoardDef {
+  const map = jungleMap();
+  let stage: Stage;
+  return {
+    id: 'jungle',
+    name: 'Jade Temple',
+    spaces: map.spaces,
+    startId: map.startId,
+    song: jungleTheme,
+    sky: [0x4f9fdc, 0xf2ecc0],
+    intro: 'Rope bridges snap after two crossings and sweep riders downstream. Vines rebuild them two rounds later!',
+    overview: { at: new THREE.Vector3(-0.6, 0, -0.2), zoom: 3.15 },
+    ownTiles: true,
+    buildScenery: (scene) => void (stage = buildStage(scene, map)),
+    updateScenery: (t) => updateLife(stage.life, t),
+    rules: (ctx) => jungleRules(ctx, map, stage.bridges, slidePath, stage.offering),
+    happening: {
+      title: 'The Keeper stirs!',
+      description: 'Standing bridges fall, and fallen ones rise!',
+      style: 'warp',
+    },
+  };
+}
