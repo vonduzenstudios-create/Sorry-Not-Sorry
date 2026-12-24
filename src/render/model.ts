@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FINISHES, type Finish } from './detail';
 import { refineGeometry } from './refine';
+import { keep } from './release';
 import { occlusion, sculpt, type Sdf, type SculptOptions, type V3 } from './sculpt';
 import { finishCode, mixedSurface } from './toon';
 
@@ -125,6 +126,6 @@ const cache = new Map<string, THREE.BufferGeometry>();
  */
 export function cachedModel(key: string, build: () => Model): THREE.Mesh {
   let geo = cache.get(key);
-  if (!geo) cache.set(key, (geo = build().geometry()));
+  if (!geo) cache.set(key, (geo = keep(build().geometry())));
   return modelMesh(geo);
 }

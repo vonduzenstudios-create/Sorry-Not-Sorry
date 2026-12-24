@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { magnetTheme } from '../audio/songs/pinballMagnetThemes';
-import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { css } from '../render/palette';
 import { face, moveAnim, ring, scorePanel, separate, stick, topScorers } from './common';
+import { buildBucket, buildScrap, buildYard, buildZone, type Yard } from './sets/scrapyard';
+import { Sparks } from './sets/stagecraft';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const RADIUS = 9;
@@ -23,7 +23,7 @@ const MAX_SCRAP = 44;
 type Phase = 'roam' | 'warn' | 'surge';
 
 interface Scrap {
-  mesh: THREE.Group;
+  mesh: THREE.Mesh;
   vel: THREE.Vector3;
   /** Can't be grabbed while > 0 (just knocked loose). */
   cool: number;
@@ -32,37 +32,7 @@ interface Scrap {
   slot: THREE.Vector3;
 }
 
-const METALS = [0xc9d3e0, 0xf0a878, 0xb8c4d6, 0xe8d28a];
-
-/** A bolt, a nut or a gear, built from primitives. */
-function scrapMesh(kind: number, color: number): THREE.Group {
-  const g = new THREE.Group();
-  if (kind === 0) {
-    const head = toonMesh(new THREE.CylinderGeometry(0.2, 0.2, 0.14, 6), color, { outline: 0.02 });
-    const shaft = toonMesh(new THREE.CylinderGeometry(0.08, 0.08, 0.5, 8), color, { outline: 0.02 });
-    shaft.rotation.z = Math.PI / 2;
-    shaft.position.x = 0.28;
-    head.rotation.z = Math.PI / 2;
-    g.add(head, shaft);
-  } else if (kind === 1) {
-    const nut = toonMesh(new THREE.TorusGeometry(0.17, 0.08, 6, 6), color, { outline: 0.02 });
-    nut.rotation.x = Math.PI / 2;
-    g.add(nut);
-  } else {
-    const hub = toonMesh(new THREE.CylinderGeometry(0.24, 0.24, 0.12, 12), color, { outline: 0.02 });
-    g.add(hub);
-    for (let t = 0; t < 6; t++) {
-      const tooth = toonMesh(new THREE.BoxGeometry(0.12, 0.12, 0.12), color, { outline: false });
-      const a = (t / 6) * Math.PI * 2;
-      tooth.position.set(Math.cos(a) * 0.29, 0, Math.sin(a) * 0.29);
-      tooth.rotation.y = -a;
-      g.add(tooth);
-    }
-  }
-  g.position.y = 0.1;
-  g.scale.setScalar(1.4);
-  return g;
-}
+const METALS = 4;
 
 /**
  * A giant magnet roams the junkyard dragging loose scrap into piles. Grab the
@@ -73,8 +43,11 @@ class MagnetMayhem extends Minigame {
   readonly timeLimit = 35;
   private scraps: Scrap[] = [];
   private count: number[] = [];
-  private magnet!: THREE.Group;
-  private zone!: THREE.Mesh;
+  private yard!: Yard;
+  private zone!: ReturnType<typeof buildZone>;
+  private sparks = new Sparks(400);
+  private hype = 0.2;
+  private alert = 0;
   private magPos = new THREE.Vector3();
   private magTarget = new THREE.Vector3();
   private phase: Phase = 'roam';
@@ -84,55 +57,9 @@ class MagnetMayhem extends Minigame {
   private callout!: HTMLDivElement;
 
   protected setup(): void {
-    arenaBasics(this.scene, [0xffd9a8, 0xfff2e0], 0xc9a77a, -6);
-    const floor = toonMesh(new THREE.CylinderGeometry(RADIUS, RADIUS * 0.96, 0.8, 64), Palette.sand, { outline: 0.08 });
-    floor.position.y = -0.4;
-    this.scene.add(floor);
-    // Hazard stripes around the rim.
-    for (let i = 0; i < 32; i++) {
-      const stripe = new THREE.Mesh(
-        new THREE.RingGeometry(RADIUS - 0.5, RADIUS - 0.05, 4, 1, (i / 32) * Math.PI * 2, Math.PI / 32),
-        new THREE.MeshBasicMaterial({ color: i % 2 ? Palette.ink : Palette.yellow }),
-      );
-      stripe.rotation.x = -Math.PI / 2;
-      stripe.position.y = 0.01;
-      this.scene.add(stripe);
-    }
-    // Junk piles and tires dressing the rim.
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2 + 0.3;
-      const tire = toonMesh(new THREE.TorusGeometry(0.55, 0.25, 8, 16), Palette.ink, { outline: false });
-      tire.rotation.x = Math.PI / 2;
-      tire.position.set(Math.cos(a) * (RADIUS + 1.2), -0.2, Math.sin(a) * (RADIUS + 1.2));
-      const pile = toonMesh(new THREE.ConeGeometry(0.9, 1.1, 6), METALS[i % METALS.length], { outline: 0.04 });
-      pile.position.set(Math.cos(a + 0.5) * (RADIUS + 1.4), 0.1, Math.sin(a + 0.5) * (RADIUS + 1.4));
-      this.scene.add(tire, pile);
-    }
-
-    // The horseshoe magnet, poles down, on a cable from the sky.
-    this.magnet = new THREE.Group();
-    const arch = toonMesh(new THREE.TorusGeometry(0.9, 0.36, 12, 24, Math.PI), Palette.coral, { outline: 0.05 });
-    arch.position.y = 0.6;
-    this.magnet.add(arch);
-    for (const x of [-0.9, 0.9]) {
-      const leg = toonMesh(new THREE.CylinderGeometry(0.36, 0.36, 0.8, 14), Palette.coral, { outline: 0.05 });
-      leg.position.set(x, 0.2, 0);
-      const tip = toonMesh(new THREE.CylinderGeometry(0.37, 0.37, 0.35, 14), Palette.cream, { outline: 0.05 });
-      tip.position.set(x, -0.35, 0);
-      this.magnet.add(leg, tip);
-    }
-    const cable = toonMesh(new THREE.CylinderGeometry(0.06, 0.06, 20, 6), Palette.ink, { outline: false });
-    cable.position.y = 11.5;
-    cable.castShadow = false;
-    this.magnet.add(cable);
-    this.scene.add(this.magnet);
-    this.zone = new THREE.Mesh(
-      new THREE.RingGeometry(PULL - 0.25, PULL, 48),
-      new THREE.MeshBasicMaterial({ color: Palette.coral, transparent: true, opacity: 0.45 }),
-    );
-    this.zone.rotation.x = -Math.PI / 2;
-    this.zone.position.y = 0.03;
-    this.scene.add(this.zone);
+    this.yard = buildYard(this.scene, RADIUS);
+    this.zone = buildZone(PULL);
+    this.scene.add(this.zone, this.sparks);
 
     const rng = this.game.rng;
     this.magPos.set(0, 0, 0);
@@ -149,10 +76,7 @@ class MagnetMayhem extends Minigame {
       p.data.cool = 0;
       p.data.stun = 0;
       this.count.push(0);
-      // A little scrap basket on each player's back.
-      const basket = toonMesh(new THREE.CylinderGeometry(0.22, 0.18, 0.3, 10), p.character.def.colors.accent, { outline: 0.02 });
-      basket.position.set(0, 0.9, -0.3);
-      p.character.add(basket);
+      p.character.add(buildBucket(p.character.def.colors.accent));
     }
     this.camera.position.set(0, 21, 16);
     this.camera.lookAt(0, 0, -0.3);
@@ -165,7 +89,7 @@ class MagnetMayhem extends Minigame {
 
   private spawn(pos: THREE.Vector3, state: Scrap['state'], vel = new THREE.Vector3()): Scrap {
     const rng = this.game.rng;
-    const mesh = scrapMesh(rng.int(0, 2), METALS[rng.int(0, METALS.length - 1)]);
+    const mesh = buildScrap(rng.int(0, 2), rng.int(0, METALS - 1));
     mesh.position.copy(pos);
     mesh.rotation.y = rng.next() * Math.PI * 2;
     this.scene.add(mesh);
@@ -348,6 +272,8 @@ class MagnetMayhem extends Minigame {
             o.data.stun = STUN;
             o.character.setExpression('surprised');
             o.character.position.addScaledVector(dd, 0.8);
+            this.hype = Math.max(this.hype, 0.7);
+            this.sparks.burst(o.character.position.clone().setY(0.9), { count: 18, colors: [0xffd45a, 0xfff3c8], speed: 5, up: 2, life: 0.45, size: 0.07, gravity: 10, glow: 2.2 });
             this.drop(o, 2, dd);
             this.game.audio.play('pop');
           }
@@ -365,6 +291,7 @@ class MagnetMayhem extends Minigame {
         if (s.state !== 'floor' || s.cool > 0) continue;
         const sp = s.mesh.position;
         if (Math.hypot(sp.x - c.position.x, sp.z - c.position.z) < GRAB) {
+          this.sparks.burst(sp, { count: 7, colors: [0xffe08a, 0xffffff], speed: 3, up: 2.5, life: 0.4, size: 0.05, gravity: 8, glow: 2.4 });
           this.remove(s);
           this.count[i]++;
           changed = true;
@@ -393,8 +320,10 @@ class MagnetMayhem extends Minigame {
       p.data.stun = 1;
       p.data.dash = 0;
       p.character.setExpression('surprised');
+      this.sparks.burst(pos.clone().setY(0.9), { count: 30, colors: [0x8fe8ff, 0xffffff], speed: 6, up: 2, life: 0.5, size: 0.07, gravity: 6, glow: 3 });
       this.drop(p, 3, away);
     }
+    this.hype = 1;
     this.game.audio.play('boom');
   }
 
@@ -415,12 +344,23 @@ class MagnetMayhem extends Minigame {
     super.animate(dt);
     const shake = this.phase === 'warn' ? Math.sin(this.t * 60) * 0.12 : 0;
     const dip = this.phase === 'surge' ? -0.8 : 0;
-    this.magnet.position.set(this.magPos.x + shake, HOVER + dip + Math.sin(this.t * 2) * 0.1, this.magPos.z);
-    this.magnet.rotation.y += dt * (this.phase === 'roam' ? 0.6 : 3);
+    const magnet = this.yard.magnet;
+    magnet.position.set(this.magPos.x + shake, HOVER + dip + Math.sin(this.t * 2) * 0.1, this.magPos.z);
+    magnet.rotation.y += dt * (this.phase === 'roam' ? 0.6 : 3);
+    this.alert += ((this.phase === 'roam' ? 0 : 1) - this.alert) * Math.min(1, dt * 8);
+    this.hype += (0.2 - this.hype) * Math.min(1, dt);
+    this.yard.charge(this.alert * (this.phase === 'warn' ? 0.6 + 0.4 * Math.sin(this.t * 24) : 1));
+    this.yard.tick(this.t, this.hype);
+    if (dt > 0 && this.phase === 'surge') {
+      const a = this.t * 23;
+      const at = new THREE.Vector3(this.magPos.x + Math.cos(a) * ZAP * 0.8, 0.2, this.magPos.z + Math.sin(a) * ZAP * 0.8);
+      this.sparks.burst(at, { count: 4, colors: [0x8fe8ff, 0xffffff, 0xff8a6a], speed: 1.2, up: 9, life: 0.4, size: 0.07, gravity: -4, glow: 3 });
+    }
+    this.sparks.tick(dt);
     this.zone.position.set(this.magPos.x, 0.03, this.magPos.z);
-    const mat = this.zone.material as THREE.MeshBasicMaterial;
-    mat.opacity = this.phase === 'roam' ? 0.35 : 0.5 + Math.sin(this.t * 30) * 0.3;
-    mat.color.setHex(this.phase === 'roam' ? Palette.sky : Palette.coral);
+    this.zone.rotation.y -= dt * (this.phase === 'roam' ? 0.35 : 2);
+    this.zone.material.opacity = this.phase === 'roam' ? 0.6 : 0.75 + Math.sin(this.t * 30) * 0.25;
+    this.zone.material.color.setHex(this.phase === 'roam' ? 0x58d0ff : 0xff4a34);
     for (const s of this.scraps) {
       if (s.state === 'floor') s.mesh.rotation.y += s.vel.length() * dt * 2;
       else s.mesh.rotation.y += dt * 6;

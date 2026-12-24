@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { jumpRopeTheme } from '../audio/songs/ropeBalloonThemes';
-import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { css } from '../render/palette';
 import { fall, knockOut, scorePanel } from './common';
+import { braid, buildGreen, giant, type Giant, type Green } from './sets/green';
+import { Sparks } from './sets/stagecraft';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 /** Half the rope's span; the turners stand just past it. */
@@ -23,11 +23,6 @@ const bow = (x: number) => BOW * (1 - (x / HALF) ** 4);
 /** 0..TAU, how far the rope still has to turn before it hits the bottom. */
 const toBottom = (a: number) => (((Math.PI - a) % TAU) + TAU) % TAU;
 
-interface Turner {
-  arm: THREE.Group;
-  body: THREE.Group;
-}
-
 /**
  * Two giant turners swing a huge rope. Press A to jump it as it sweeps under
  * your feet. It speeds up and lurches without warning. Trip and you're out.
@@ -35,7 +30,9 @@ interface Turner {
 class JumpRopeJam extends Minigame {
   readonly timeLimit = 40;
   private rope = new THREE.Group();
-  private turners: Turner[] = [];
+  private turners: Giant[] = [];
+  private green!: Green;
+  private dust = new Sparks(160);
   /** Rope angle around the axle; PI is the bottom of the swing. */
   private angle = 0;
   private omega = 3;
@@ -46,35 +43,8 @@ class JumpRopeJam extends Minigame {
   private board!: HTMLDivElement;
 
   protected setup(): void {
-    arenaBasics(this.scene, [0x9fd8ff, 0xfff0d8], 0x9fe3a8, -0.02);
-    // Schoolyard: a sandy pad on a lawn with a hopscotch strip and a fence.
-    const pad = toonMesh(new THREE.CylinderGeometry(9, 9, 0.2, 48), Palette.sand, { outline: 0.05 });
-    pad.scale.z = 0.55;
-    pad.position.y = -0.1;
-    this.scene.add(pad);
-    for (let i = 0; i < 6; i++) {
-      const tile = toonMesh(new THREE.BoxGeometry(0.9, 0.04, 0.9), [Palette.rose, Palette.sky, Palette.butter][i % 3], { outline: false });
-      tile.position.set(-2.5 + i * 1, 0.01, 4.4);
-      this.scene.add(tile);
-    }
-    for (let i = 0; i < 15; i++) {
-      const picket = toonMesh(new THREE.BoxGeometry(0.5, 1.6, 0.12), Palette.cream, { outline: 0.03 });
-      picket.position.set(-10.5 + i * 1.5, 0.8, -6);
-      const tip = toonMesh(new THREE.ConeGeometry(0.36, 0.4, 4), Palette.cream, { outline: 0.03 });
-      tip.position.set(picket.position.x, 1.8, -6);
-      tip.rotation.y = Math.PI / 4;
-      this.scene.add(picket, tip);
-    }
-    const rail = toonMesh(new THREE.BoxGeometry(22, 0.16, 0.1), Palette.peach, { outline: 0.02 });
-    rail.position.set(0, 1.1, -5.92);
-    this.scene.add(rail);
-    for (const [x, z] of [[-11, -9], [11, -10], [-7, -11]]) {
-      const trunk = toonMesh(new THREE.CylinderGeometry(0.3, 0.4, 2.4, 10), 0xb08060, { outline: 0.03 });
-      trunk.position.set(x, 1.2, z);
-      const crown = toonMesh(new THREE.IcosahedronGeometry(2, 1), Palette.grassDark, { outline: 0.05 });
-      crown.position.set(x, 3.6, z);
-      this.scene.add(trunk, crown);
-    }
+    this.green = buildGreen(this.scene);
+    this.scene.add(this.dust);
 
     // The rope: a bowed tube spinning about the axle line between the turners.
     const pts: THREE.Vector3[] = [];
@@ -82,18 +52,11 @@ class JumpRopeJam extends Minigame {
       const x = -HALF + (i / 32) * HALF * 2;
       pts.push(new THREE.Vector3(x, bow(x), 0));
     }
-    const tube = toonMesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 64, 0.09, 8), Palette.coral, { outline: 0.03 });
-    this.rope.add(tube);
-    for (let i = 1; i < 8; i++) {
-      const x = -HALF + (i / 8) * HALF * 2;
-      const band = toonMesh(new THREE.SphereGeometry(0.13, 10, 8), Palette.cream, { outline: false });
-      band.position.set(x, bow(x), 0);
-      this.rope.add(band);
-    }
+    this.rope.add(braid(new THREE.CatmullRomCurve3(pts), 0.1));
     this.rope.position.y = AXLE;
     this.scene.add(this.rope);
 
-    for (const side of [-1, 1]) this.turners.push(this.makeTurner(side));
+    for (const side of [-1, 1]) this.turners.push(giant(this.scene, side, [side * (HALF + 0.05), AXLE, 0]));
 
     const n = this.players.length;
     const gap = n > 2 ? 2 : 2.4;
@@ -108,51 +71,6 @@ class JumpRopeJam extends Minigame {
     this.camera.lookAt(0, 1.8, 0);
     this.board = scorePanel(this.overlay);
     this.renderScore();
-  }
-
-  /** A big round turner, cranking the rope's end with one arm. */
-  private makeTurner(side: number): Turner {
-    const body = new THREE.Group();
-    const color = side < 0 ? Palette.lavender : Palette.mint;
-    const belly = toonMesh(new THREE.SphereGeometry(1.3, 24, 18), color, { outline: 0.05 });
-    belly.scale.set(1, 1.15, 0.9);
-    belly.position.y = 1.5;
-    const head = toonMesh(new THREE.SphereGeometry(0.9, 24, 18), color, { outline: 0.05 });
-    head.position.y = 3.3;
-    body.add(belly, head);
-    for (const e of [-1, 1]) {
-      const eye = toonMesh(new THREE.SphereGeometry(0.12, 10, 8), Palette.ink, { outline: false });
-      eye.position.set(e * 0.3, 3.45, 0.82);
-      const foot = toonMesh(new THREE.SphereGeometry(0.45, 14, 10), Palette.peach, { outline: 0.03 });
-      foot.scale.set(1, 0.5, 1.3);
-      foot.position.set(e * 0.6, 0.2, 0.2);
-      body.add(eye, foot);
-    }
-    const smile = toonMesh(new THREE.TorusGeometry(0.28, 0.05, 6, 12, Math.PI), Palette.ink, { outline: false });
-    smile.rotation.z = Math.PI;
-    smile.position.set(0, 3.15, 0.84);
-    const cheekL = toonMesh(new THREE.SphereGeometry(0.12, 8, 6), Palette.rose, { outline: false });
-    cheekL.position.set(-0.5, 3.15, 0.72);
-    const cheekR = cheekL.clone();
-    cheekR.position.x = 0.5;
-    body.add(smile, cheekL, cheekR);
-    body.position.set(side * (HALF + 1.3), 0, 0);
-    body.rotation.y = -side * 0.5;
-
-    // Crank arm: pivots at the axle, its fist rides the rope's end.
-    const arm = new THREE.Group();
-    arm.position.set(side * (HALF + 0.05), AXLE, 0);
-    const fist = toonMesh(new THREE.SphereGeometry(0.32, 14, 10), color, { outline: 0.03 });
-    fist.position.y = 0.25;
-    const handle = toonMesh(new THREE.CylinderGeometry(0.1, 0.1, 0.5, 8), Palette.butter, { outline: 0.02 });
-    handle.rotation.z = Math.PI / 2;
-    handle.position.y = 0.25;
-    arm.add(fist, handle);
-    const shoulder = toonMesh(new THREE.CylinderGeometry(0.22, 0.22, 1.5, 10), color, { outline: 0.03 });
-    shoulder.rotation.z = Math.PI / 2;
-    shoulder.position.set(side * (HALF + 0.75), AXLE, 0);
-    this.scene.add(body, arm, shoulder);
-    return { arm, body };
   }
 
   private renderScore(): void {
@@ -218,6 +136,8 @@ class JumpRopeJam extends Minigame {
 
     // The rope just passed the bottom: anyone with feet down trips.
     if (swept) {
+      // Grit kicked up where the rope brushes the court.
+      for (const x of [-3, -1, 1, 3]) this.dust.burst(new THREE.Vector3(x, 0.08, 0), { count: 5, colors: [0xffe7c0, 0xe8b58a], speed: 1.6, up: 0.9, life: 0.45, size: 0.06, gravity: 5, flat: true });
       let tripped = false;
       for (const p of this.alive) {
         const c = p.character;
@@ -247,7 +167,12 @@ class JumpRopeJam extends Minigame {
   animate(dt: number): void {
     super.animate(dt);
     // Turners rock with the swing.
-    for (const t of this.turners) t.body.position.y = Math.abs(Math.sin(this.angle)) * 0.12;
+    this.green.tick(this.t);
+    this.dust.tick(dt);
+    this.turners.forEach((t, i) => {
+      t.body.position.y = Math.abs(Math.sin(this.angle)) * 0.1;
+      t.body.rotation.z = Math.sin(this.angle + i) * 0.025;
+    });
     for (const p of this.players) if (!p.alive) fall(p, dt);
   }
 

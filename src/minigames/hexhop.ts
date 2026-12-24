@@ -1,22 +1,23 @@
 import * as THREE from 'three';
-import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { css } from '../render/palette';
 import { face, fall, knockOut, moveAnim, ring, separate, stick } from './common';
+import { buildHive, glaze, HONEY_Y, waxCup, type Hive } from './sets/hive';
+import { Sparks } from './sets/stagecraft';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const HEX = 1.25;
 const RINGS = 3;
 const SPEED = 5.2;
 const COLORS = [
-  { name: 'Mint', hex: Palette.green },
-  { name: 'Peach', hex: 0xffa577 },
-  { name: 'Lavender', hex: Palette.violet },
-  { name: 'Butter', hex: Palette.yellow },
+  { name: 'Mint', hex: 0x16a672 },
+  { name: 'Peach', hex: 0xff6f45 },
+  { name: 'Lavender', hex: 0x7a45e6 },
+  { name: 'Butter', hex: 0xffd21a },
 ];
 
 interface Tile {
-  mesh: THREE.Mesh;
+  mesh: THREE.Group;
+  cap: THREE.Mesh;
   home: THREE.Vector3;
   color: number;
 }
@@ -32,21 +33,26 @@ class HexHop extends Minigame {
   private called = 0;
   private round = 0;
   private sign!: HTMLDivElement;
+  private hive!: Hive;
+  private splash = new Sparks(320);
+  private glazes: THREE.BufferGeometry[] = [];
 
   protected setup(): void {
-    arenaBasics(this.scene, [0xffd9b8, 0xffeef5], 0x7a5aa8, -14);
-    const geo = new THREE.CylinderGeometry(HEX * 0.93, HEX * 0.93, 0.5, 6);
+    this.hive = buildHive(this.scene, HEX);
+    this.scene.add(this.splash);
+    this.glazes = COLORS.map((c, i) => glaze(HEX, c.hex, i).geometry);
     for (let q = -RINGS; q <= RINGS; q++) {
       for (let r = -RINGS; r <= RINGS; r++) {
         if (Math.abs(q + r) > RINGS) continue;
-        // Pointy-top along Z (CylinderGeometry puts a corner on +Z).
+        // Pointy-top along Z.
         const x = HEX * Math.sqrt(3) * (q + r / 2);
         const z = HEX * 1.5 * r;
-        const mesh = toonMesh(geo, Palette.cream, { outline: 0.04 });
-        (mesh.material as THREE.MeshStandardMaterial) = (mesh.material as THREE.MeshStandardMaterial).clone();
+        const mesh = new THREE.Group();
+        const cap = glaze(HEX, COLORS[0].hex, 0);
+        mesh.add(waxCup(HEX), cap);
         mesh.position.set(x, -0.25, z);
         this.scene.add(mesh);
-        this.tiles.push({ mesh, home: mesh.position.clone(), color: 0 });
+        this.tiles.push({ mesh, cap, home: mesh.position.clone(), color: 0 });
       }
     }
     this.paint();
@@ -68,7 +74,7 @@ class HexHop extends Minigame {
     }
     this.tiles.forEach((t, i) => {
       t.color = order[i];
-      (t.mesh.material as THREE.MeshStandardMaterial).color.setHex(COLORS[t.color].hex);
+      t.cap.geometry = this.glazes[t.color];
     });
   }
 
@@ -129,7 +135,12 @@ class HexHop extends Minigame {
       const shake = this.phaseTime < 1 ? Math.sin(this.t * 60) * 0.05 : 0;
       for (const t of this.tiles) t.mesh.position.x = t.home.x + (t.color === this.called ? 0 : shake);
     } else if (this.phase === 'drop') {
-      for (const t of this.tiles) if (t.color !== this.called) t.mesh.position.y -= 18 * dt;
+      for (const t of this.tiles) {
+        if (t.color === this.called) continue;
+        const was = t.mesh.position.y;
+        t.mesh.position.y -= 18 * dt;
+        if (was > HONEY_Y && t.mesh.position.y <= HONEY_Y) this.plop(t.home, 5);
+      }
     }
 
     for (const p of this.alive) {
@@ -140,7 +151,12 @@ class HexHop extends Minigame {
       p.character.position.y = 0;
     }
     separate(this.alive, 0.4);
-    for (const p of this.players) if (!p.alive) fall(p, dt);
+    for (const p of this.players) {
+      if (p.alive) continue;
+      const was = p.character.position.y;
+      fall(p, dt);
+      if (was > HONEY_Y && p.character.position.y <= HONEY_Y) this.plop(p.character.position, 26);
+    }
 
     // Anyone off the grid falls too.
     for (const p of this.alive) {
@@ -148,6 +164,17 @@ class HexHop extends Minigame {
       if (!t || (this.phase !== 'call' && t.mesh.position.y < -0.8)) this.drop(p);
     }
     if (this.alive.length <= 1 && this.players.length > 1) this.finish(this.alive);
+  }
+
+  /** Thick honey thrown up where something lands in it. */
+  private plop(at: THREE.Vector3, count: number): void {
+    this.splash.burst(at.clone().setY(HONEY_Y + 0.1), { count, colors: [0xffa11c, 0xffc84a, 0xe87a08], speed: 3.2, up: 5.5, life: 1, size: 0.2, gravity: 13 });
+  }
+
+  animate(dt: number): void {
+    super.animate(dt);
+    this.hive.tick(this.t);
+    this.splash.tick(dt);
   }
 
   private drop(p: MinigamePlayer): void {

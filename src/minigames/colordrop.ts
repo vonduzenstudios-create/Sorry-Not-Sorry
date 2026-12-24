@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { colorDropTheme } from '../audio/songs/dropClimbThemes';
+import { cachedModel, Model } from '../render/model';
 import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { starShape } from '../render/props';
+import { bevelBox, bevelCylinder } from '../render/refine';
+import { type SurfaceMaterial, toon } from '../render/toon';
 import { face, fall, knockOut, moveAnim, ring, separate, stick } from './common';
+import { bead, Bursts, cloudSea, copies, flame, gear, lamp, motes, type Placement, sceneryClock, setMood, weather } from './scenery';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const GRID = 6;
@@ -17,21 +20,141 @@ const SHOVE = 9;
 /** Tiles that never come back after each drop, so the floor shrinks. */
 const MIN_TILES = 10;
 const COLORS = [
-  { name: 'Cherry', hex: Palette.coral },
-  { name: 'Sky', hex: 0x6cc4ff },
-  { name: 'Lime', hex: Palette.green },
-  { name: 'Lemon', hex: Palette.yellow },
-  { name: 'Grape', hex: Palette.violet },
+  { name: 'Cherry', hex: 0xf02a45 },
+  { name: 'Sky', hex: 0x1f9dff },
+  { name: 'Lime', hex: 0x22c455 },
+  { name: 'Lemon', hex: 0xffc414 },
+  { name: 'Grape', hex: 0x8a3df0 },
 ];
+const BRASS = { metalness: 0.75, roughness: 0.24, glow: 0.05 } as const;
 
 interface Tile {
-  mesh: THREE.Mesh;
+  mesh: THREE.Group;
+  glass: SurfaceMaterial;
+  /** One inlay per color, so the colors can also be told apart by shape. */
+  signs: THREE.Mesh[];
   home: THREE.Vector3;
   color: number;
   gone: boolean;
 }
 
 type Phase = 'roll' | 'call' | 'drop' | 'rise';
+
+const emblemMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, transparent: true, opacity: 0.72 });
+
+/** White inlay for each color: berries, cloud, leaf, sun and gem. */
+function emblem(kind: number): THREE.BufferGeometry {
+  const shapes: THREE.Shape[] = [];
+  const disc = (x: number, y: number, r: number) => {
+    const s = new THREE.Shape();
+    s.absarc(x, y, r, 0, Math.PI * 2, false);
+    shapes.push(s);
+  };
+  if (kind === 0) {
+    disc(-0.19, -0.13, 0.17);
+    disc(0.19, -0.18, 0.17);
+    const stem = new THREE.Shape();
+    stem.moveTo(-0.2, 0.05).quadraticCurveTo(-0.1, 0.3, 0.12, 0.4).quadraticCurveTo(0.24, 0.2, 0.22, 0).lineTo(0.17, 0).quadraticCurveTo(0.17, 0.2, 0.1, 0.32).quadraticCurveTo(-0.06, 0.22, -0.15, 0.04);
+    shapes.push(stem);
+  } else if (kind === 1) {
+    const c = new THREE.Shape();
+    c.moveTo(-0.3, -0.2).bezierCurveTo(-0.56, -0.2, -0.5, 0.12, -0.28, 0.08).bezierCurveTo(-0.26, 0.36, 0.1, 0.38, 0.14, 0.14).bezierCurveTo(0.42, 0.26, 0.56, -0.2, 0.28, -0.2).lineTo(-0.3, -0.2);
+    shapes.push(c);
+  } else if (kind === 2) {
+    const l = new THREE.Shape();
+    l.moveTo(-0.34, -0.34).bezierCurveTo(-0.46, 0.2, 0, 0.44, 0.4, 0.38).bezierCurveTo(0.46, 0, 0.18, -0.42, -0.34, -0.34);
+    shapes.push(l);
+  } else if (kind === 3) shapes.push(starShape(0.44, 0.62, 10));
+  else {
+    const g = new THREE.Shape();
+    g.moveTo(0, -0.42).lineTo(0.42, 0.1).lineTo(0.24, 0.34).lineTo(-0.24, 0.34).lineTo(-0.42, 0.1).lineTo(0, -0.42);
+    shapes.push(g);
+  }
+  return new THREE.ShapeGeometry(shapes, 16).rotateX(-Math.PI / 2);
+}
+const emblems = [0, 1, 2, 3, 4].map(emblem);
+
+/** Brass tray that holds a pane of glass, on a piston. */
+function tray(): THREE.Mesh {
+  return cachedModel('kaleido-tray', () => {
+    const m = new Model();
+    const w = TILE * 0.94;
+    for (const s of [-1, 1]) {
+      m.add(bevelBox(w, 0.5, 0.1, 0.03), 0xc48d36, { ...BRASS, at: [0, -0.02, s * (w / 2 - 0.05)] });
+      m.add(bevelBox(0.1, 0.5, w, 0.03), 0xc48d36, { ...BRASS, at: [s * (w / 2 - 0.05), -0.02, 0] });
+      for (const t of [-1, 1]) m.add(bead(0.075, 2), 0xf4cf74, { ...BRASS, at: [s * (w / 2 - 0.06), 0.23, t * (w / 2 - 0.06)], scale: [1, 0.55, 1] });
+    }
+    m.add(bevelBox(w - 0.06, 0.16, w - 0.06, 0.04), 0x4a3340, { at: [0, -0.24, 0], finish: 'metal' });
+    m.add(new THREE.CylinderGeometry(0.34, 0.24, 0.3, 24), 0x8a5a2a, { at: [0, -0.45, 0], finish: 'metal' });
+    m.add(new THREE.CylinderGeometry(0.1, 0.1, 5, 14), 0xb9bccb, { at: [0, -3, 0], finish: 'metal', roughness: 0.18 });
+    return m;
+  });
+}
+
+/** Ring gallery around the machine: walkway, rail posts, lens towers. */
+function gallery(): THREE.Mesh {
+  return cachedModel('kaleido-gallery', () => {
+    const m = new Model();
+    const inner = HALF + 0.35;
+    const wide = 1.5;
+    const mid = inner + wide / 2;
+    for (let s = 0; s < 4; s++) {
+      const a = (s * Math.PI) / 2;
+      const put = (x: number, y: number, z: number): [number, number, number] => [x * Math.cos(a) + z * Math.sin(a), y, -x * Math.sin(a) + z * Math.cos(a)];
+      const n = 9;
+      for (let i = 0; i < n; i++) {
+        const w = (inner * 2) / n;
+        m.add(bevelBox(w - 0.04, 0.24, wide, 0.04), i % 2 ? 0x31466b : 0x3b5480, { at: put(-inner + w * (i + 0.5), -0.5, mid), rot: [0, a, 0], finish: 'stone', paint: weather(0.12) });
+      }
+      m.add(bevelBox(inner * 2, 0.3, 0.14, 0.05), 0xc48d36, { ...BRASS, at: put(0, -0.46, inner + 0.03), rot: [0, a, 0] });
+      m.add(bevelBox(inner * 2 + wide * 2, 0.34, 0.16, 0.05), 0xc48d36, { ...BRASS, at: put(0, -0.48, inner + wide), rot: [0, a, 0] });
+      m.add(bevelBox(inner * 2 + wide * 2, 1.2, 0.3, 0.05), 0x2a2f4e, { at: put(0, -1.2, inner + wide - 0.2), rot: [0, a, 0], finish: 'metal', roughness: 0.5 });
+      for (let i = 0; i < 13; i++) m.add(bead(0.09, 2), 0xf4cf74, { ...BRASS, at: put(-inner - 0.9 + (i * (inner * 2 + 1.8)) / 12, -1.1, inner + wide - 0.02) });
+      // Corner drum with a glass-domed lamp.
+      const [cx, , cz] = put(mid, 0, mid);
+      m.add(bevelCylinder(1.05, 1.2, 1, 48, 0.08), 0x2a2f4e, { at: [cx, -0.7, cz], finish: 'metal', roughness: 0.45 });
+      m.add(new THREE.TorusGeometry(1.06, 0.1, 12, 48), 0xc48d36, { ...BRASS, at: [cx, -0.22, cz], rot: [Math.PI / 2, 0, 0] });
+      m.add(new THREE.CylinderGeometry(0.62, 0.8, 0.5, 32), 0xa8702a, { ...BRASS, at: [cx, 0.02, cz] });
+      m.add(new THREE.TorusGeometry(0.64, 0.07, 10, 40), 0xf4cf74, { ...BRASS, at: [cx, 0.28, cz], rot: [Math.PI / 2, 0, 0] });
+      m.add(new THREE.CylinderGeometry(1.1, 0.3, 2.4, 32), 0x232744, { at: [cx, -2.4, cz], finish: 'metal' });
+    }
+    // Drum of the machine underneath.
+    m.add(new THREE.CylinderGeometry(HALF * 0.9, HALF * 0.55, 2.2, 48), 0x232744, { at: [0, -5.8, 0], finish: 'metal' });
+    m.add(new THREE.TorusGeometry(HALF * 0.9, 0.3, 14, 64), 0xa8702a, { ...BRASS, at: [0, -4.8, 0], rot: [Math.PI / 2, 0, 0] });
+    return m;
+  });
+}
+
+const paneGeo = bevelBox(TILE * 0.94 - 0.18, 0.5, TILE * 0.94 - 0.18, 0.07, 4);
+
+/** Brass brazier for the lamps beside the caller. */
+function burner(): THREE.Mesh {
+  return cachedModel('kaleido-burner', () => {
+    const pts = [[0, 0], [0.4, 0], [0.42, 0.08], [0.14, 0.2], [0.1, 0.5], [0.16, 0.62], [0.42, 0.8], [0.5, 1.02], [0.46, 1.04], [0.34, 0.9], [0, 0.86]].map(([x, y]) => new THREE.Vector2(x, y));
+    return new Model().add(new THREE.LatheGeometry(pts, 32), 0xb87c30, BRASS);
+  });
+}
+
+/** The caller: a brass projector whose big round lens shows the color. */
+function caller(): THREE.Mesh {
+  return cachedModel('kaleido-caller', () => {
+    const m = new Model();
+    m.add(new THREE.TorusGeometry(1.32, 0.2, 18, 72), 0xc48d36, BRASS);
+    m.add(new THREE.TorusGeometry(1.56, 0.1, 12, 72), 0x8a5a2a, { ...BRASS, at: [0, 0, -0.1] });
+    m.add(new THREE.CylinderGeometry(1.5, 1.1, 0.7, 48), 0x2a2f4e, { at: [0, 0, -0.42], rot: [Math.PI / 2, 0, 0], finish: 'metal' });
+    m.add(new THREE.CylinderGeometry(0.75, 0.55, 0.9, 40), 0xa8702a, { ...BRASS, at: [0, 0, -1], rot: [Math.PI / 2, 0, 0] });
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      m.add(new THREE.CylinderGeometry(0.09, 0.09, 0.12, 16), 0x8a5a2a, { ...BRASS, at: [Math.cos(a) * 1.56, Math.sin(a) * 1.56, 0], rot: [Math.PI / 2, 0, 0] });
+      m.add(bead(0.09, 2), 0xffe3a0, { at: [Math.cos(a) * 1.56, Math.sin(a) * 1.56, 0.1], glow: 1.6 });
+    }
+    // Yoke and stand.
+    m.add(new THREE.TorusGeometry(1.85, 0.12, 12, 64, Math.PI), 0x2a2f4e, { at: [0, 0, -0.3], rot: [0, 0, Math.PI], finish: 'metal' });
+    m.pair(new THREE.SphereGeometry(0.2, 24, 16), 0xf4cf74, { ...BRASS, at: [1.82, 0, -0.3] });
+    m.add(new THREE.CylinderGeometry(0.22, 0.4, 1.2, 28), 0xa8702a, { ...BRASS, at: [0, -2.4, -0.3] });
+    return m;
+  });
+}
 
 /**
  * A spinning sign rolls through colors and lands on one; every other tile
@@ -45,31 +168,93 @@ class ColorDrop extends Minigame {
   private called = 0;
   private round = 0;
   private sign!: HTMLDivElement;
-  private board!: THREE.Mesh;
+  private board!: SurfaceMaterial;
+  private boardSigns: THREE.Mesh[] = [];
+  private lamps: SurfaceMaterial[] = [];
+  private spill!: THREE.PointLight;
+  private gears: THREE.Mesh[] = [];
+  private shards = new Bursts(120, 'chip');
+  private puffs = new Bursts(80, 'soft');
 
   protected setup(): void {
-    arenaBasics(this.scene, [0xbfe8ff, 0xfff0f6], 0x5aa8d8, -14);
-    const geo = new THREE.BoxGeometry(TILE * 0.94, 0.6, TILE * 0.94);
+    setMood(this.scene, {
+      sky: [0x2b3a8f, 0xff9e8a],
+      clouds: 0.8,
+      sun: [-8, 12, 7],
+      sunColor: 0xffd2a4,
+      sunPower: 2.7,
+      fill: [0xb9c4ff, 0xd87a9a, 0.6],
+      fog: [0xc98aa8, 32, 90],
+    });
+    this.scene.add(cloudSea(11, 74, -7, 5, 42, [0xffd9d2, 0x7f62a8], 2.9), gallery());
     for (let i = 0; i < GRID; i++) {
       for (let j = 0; j < GRID; j++) {
-        const mesh = toonMesh(geo, Palette.cream, { outline: 0.04 });
-        mesh.material = (mesh.material as THREE.MeshStandardMaterial).clone();
+        const mesh = new THREE.Group();
+        const glass = toon(0xffffff, { roughness: 0.1 });
+        const pane = new THREE.Mesh(paneGeo, glass);
+        pane.castShadow = pane.receiveShadow = true;
+        pane.position.y = 0.05;
+        const signs = emblems.map((g) => {
+          const s = new THREE.Mesh(g, emblemMat);
+          s.position.y = 0.306;
+          s.visible = false;
+          mesh.add(s);
+          return s;
+        });
+        mesh.add(tray(), pane);
         mesh.position.set(-HALF + TILE * (i + 0.5), -0.3, -HALF + TILE * (j + 0.5));
         this.scene.add(mesh);
-        this.tiles.push({ mesh, home: mesh.position.clone(), color: 0, gone: false });
+        this.tiles.push({ mesh, glass, signs, home: mesh.position.clone(), color: 0, gone: false });
       }
     }
     this.paint();
 
-    // The color sign on a post behind the floor.
-    const post = toonMesh(new THREE.CylinderGeometry(0.18, 0.22, 2.4, 12), 0xc9a27a, { outline: 0.03 });
-    post.position.set(0, -0.5, -HALF - 1.2);
-    const frame = toonMesh(new THREE.BoxGeometry(3.4, 2, 0.3), Palette.cream, { outline: 0.05 });
-    frame.position.set(0, 1.4, -HALF - 1.2);
-    this.board = toonMesh(new THREE.BoxGeometry(2.9, 1.5, 0.34), Palette.cream, { outline: false });
-    this.board.material = (this.board.material as THREE.MeshStandardMaterial).clone();
-    this.board.position.copy(frame.position);
-    this.scene.add(post, frame, this.board);
+    // The caller, on its pedestal behind the floor.
+    const rig = new THREE.Group();
+    this.board = toon(Palette.cream, { roughness: 0.1 });
+    const lens = new THREE.Mesh(new THREE.SphereGeometry(1.3, 56, 28, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.24, 1).rotateX(Math.PI / 2), this.board);
+    this.boardSigns = emblems.map((g) => {
+      const s = new THREE.Mesh(g, emblemMat);
+      s.rotation.x = Math.PI / 2;
+      s.scale.setScalar(1.7);
+      s.position.z = 0.4;
+      s.visible = false;
+      rig.add(s);
+      return s;
+    });
+    rig.add(caller(), lens);
+    rig.position.set(0, 2.45, -HALF - 1.7);
+    rig.rotation.x = -0.35;
+    this.spill = lamp(0xffe8c0, 9, 9, [0, 1.6, -HALF - 0.4]);
+    this.scene.add(rig, this.spill);
+
+    // Lens lamps in the corners echo the called color.
+    const dome = new THREE.SphereGeometry(0.58, 36, 20, 0, Math.PI * 2, 0, Math.PI / 2);
+    const c = HALF + 1.1;
+    for (const [x, z] of [[-c, -c], [c, -c], [-c, c], [c, c]]) {
+      const mat = toon(Palette.cream, { roughness: 0.08 });
+      const d = new THREE.Mesh(dome, mat);
+      d.position.set(x, 0.28, z);
+      this.lamps.push(mat);
+      this.scene.add(d);
+    }
+    for (const [x, z, r, n] of [[-HALF - 2.6, -2.4, 1.5, 18], [-HALF - 2.6, 0.7, 1.1, 13], [HALF + 2.6, -1.6, 1.5, 18], [HALF + 2.6, 1.5, 1.1, 13]]) {
+      const g = gear(r, n, 0xc48d36, 0.34);
+      g.rotation.x = -Math.PI / 2;
+      g.position.set(x, -0.9, z);
+      this.gears.push(g);
+      this.scene.add(g);
+    }
+    const burners: Placement[] = [];
+    for (const [x, z] of [[-3.4, -HALF - 1.1], [3.4, -HALF - 1.1]]) {
+      burners.push({ at: [x, -0.38, z] });
+      const f = flame(1.15, 0xff8a2a);
+      f.position.set(x, 0.58, z);
+      this.scene.add(f, lamp(0xffa04a, 5, 6, [x, 1.3, z]));
+    }
+    this.scene.add(copies(burner(), burners));
+    this.scene.add(motes({ count: 90, color: 0xffd0a0, size: 0.08, box: [11, 5, 10], at: [0, 4, -2], drift: [0.15, 0.3, 0], glow: 1.6, blink: 0.7 }), this.shards.mesh, this.puffs.mesh);
+    this.light(null);
 
     ring(this.players, 2.6);
     for (const p of this.players) {
@@ -77,12 +262,24 @@ class ColorDrop extends Minigame {
       p.data.cool = 0;
       p.data.push = new THREE.Vector3();
     }
-    this.camera.position.set(0, 15, 12.5);
-    this.camera.lookAt(0, 0, 0.4);
+    this.camera.position.set(0, 14.2, 13.4);
+    this.camera.lookAt(0, 0, -0.35);
     this.sign = document.createElement('div');
     this.sign.className = 'mg-score panel';
     this.overlay.appendChild(this.sign);
     this.sign.style.display = 'none';
+  }
+
+  /** Lens, corner lamps and spill light take on the color being shown. */
+  private light(color: number | null): void {
+    const hex = color === null ? Palette.cream : COLORS[color].hex;
+    for (const m of [this.board, ...this.lamps]) {
+      m.color.setHex(hex);
+      m.emissive.setHex(hex);
+      m.emissiveIntensity = color === null ? 0.08 : 0.75;
+    }
+    this.spill.color.setHex(hex);
+    this.boardSigns.forEach((s, i) => (s.visible = i === color));
   }
 
   private get present(): Tile[] {
@@ -99,7 +296,8 @@ class ColorDrop extends Minigame {
     }
     tiles.forEach((t, i) => {
       t.color = order[i];
-      (t.mesh.material as THREE.MeshStandardMaterial).color.setHex(COLORS[t.color].hex);
+      t.glass.color.setHex(COLORS[t.color].hex);
+      t.signs.forEach((s, k) => (s.visible = k === t.color));
     });
   }
 
@@ -112,6 +310,7 @@ class ColorDrop extends Minigame {
       const t = left[this.game.rng.int(0, left.length - 1)];
       t.gone = true;
       t.mesh.visible = false;
+      this.shards.emit(t.home, { count: 14, color: [COLORS[t.color].hex, 0xffffff, 0xc48d36], size: 0.26, speed: 3, lift: 5, life: 1, spread: 0.6 });
     }
   }
 
@@ -185,7 +384,7 @@ class ColorDrop extends Minigame {
     if (this.phaseTime <= 0) this.nextPhase();
     if (this.phase === 'roll') {
       const flick = Math.floor(this.t * (8 + (1 - this.phaseTime) * 6)) % COLORS.length;
-      (this.board.material as THREE.MeshStandardMaterial).color.setHex(COLORS[flick].hex);
+      this.light(flick);
     } else if (this.phase === 'call') {
       const shake = this.phaseTime < 0.9 ? Math.sin(this.t * 60) * 0.05 : 0;
       for (const t of this.tiles) t.mesh.position.x = t.home.x + (t.color === this.called ? 0 : shake);
@@ -253,7 +452,6 @@ class ColorDrop extends Minigame {
   }
 
   private nextPhase(): void {
-    const mat = this.board.material as THREE.MeshStandardMaterial;
     if (this.phase === 'rise') {
       this.phase = 'roll';
       this.round++;
@@ -268,7 +466,7 @@ class ColorDrop extends Minigame {
       this.called = left[this.game.rng.int(0, left.length - 1)];
       this.phaseTime = this.phaseLength();
       const c = COLORS[this.called];
-      mat.color.setHex(c.hex);
+      this.light(this.called);
       this.sign.innerHTML = `<span style="color:${css(c.hex)};-webkit-text-stroke:1px #2b2440">${c.name}</span>!`;
       this.game.audio.play('select');
     } else if (this.phase === 'call') {
@@ -280,7 +478,7 @@ class ColorDrop extends Minigame {
     } else {
       this.phase = 'rise';
       this.phaseTime = 0.8;
-      mat.color.setHex(Palette.cream);
+      this.light(null);
       for (const t of this.tiles) t.mesh.position.copy(t.home);
       this.crumble();
       this.paint();
@@ -289,7 +487,24 @@ class ColorDrop extends Minigame {
 
   animate(dt: number): void {
     super.animate(dt);
-    for (const p of this.players) if (!p.alive) fall(p, dt);
+    sceneryClock.value = this.t;
+    this.shards.update(dt);
+    this.puffs.update(dt);
+    const spin = this.phase === 'roll' ? 5 : 0.5;
+    this.gears.forEach((g, i) => (g.rotation.z += dt * spin * (i % 2 ? -1.35 : 1)));
+    // Safe panes glow while the clock runs down.
+    for (const t of this.tiles) {
+      const on = (this.phase === 'call' || this.phase === 'drop') && t.color === this.called;
+      const want = on ? 0.32 + 0.14 * Math.sin(this.t * 9) : 0.06;
+      t.glass.emissive.copy(t.glass.color);
+      t.glass.emissiveIntensity += (want - t.glass.emissiveIntensity) * Math.min(1, dt * 10);
+    }
+    for (const p of this.players) {
+      if (p.alive) continue;
+      const was = p.character.position.y;
+      fall(p, dt);
+      if (was > -6 && p.character.position.y <= -6) this.puffs.emit(p.character.position, { count: 14, color: [0xffe4dd, 0xe8b8c8], size: 1.4, speed: 3, lift: 4, gravity: 1, life: 1 });
+    }
     for (const p of this.alive) if (p.character.pose === 'jump' && (p.data.dash as number) <= 0) p.character.pose = 'idle';
   }
 
