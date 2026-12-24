@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { gliderTheme } from '../audio/songs/skyMoleThemes';
-import { css, Palette } from '../render/palette';
+import { css } from '../render/palette';
 import { makeCloud } from '../render/props';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { toon } from '../render/toon';
 import { scorePanel, topScorers } from './common';
+import { Burst, daylight, Drift, glow, water } from './landscape';
+import { makeAirship, makeBolt, makeGlider, makeHoop, makeSkyIsland, makeThunderhead } from './skygliderProps';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 /** How fast the sky scrolls toward the players. */
@@ -15,6 +16,8 @@ const Y_MIN = 1.5;
 const Y_MAX = 10;
 /** Rings and storms appear this far ahead. */
 const SPAWN_Z = -70;
+/** Islands and clouds pass more slowly: they are farther away. */
+const DRIFT_SPEED = FORWARD * 0.5;
 /** Gliders hang at this depth; the world moves past them. */
 const LANE_Z = 0;
 /** Body center offset from the character's feet, for ring checks. */
@@ -44,20 +47,39 @@ class SkyGlider extends Minigame {
   readonly timeLimit = 30;
   private rings: Ring[] = [];
   private storms: Storm[] = [];
-  private scenery: THREE.Group[] = [];
+  private scenery: THREE.Object3D[] = [];
+  private sea!: THREE.Mesh;
+  private sparks!: Burst;
+  private wind = new Drift(80, [-14, -2, -45], [14, 13, 14], [0, 0, FORWARD * 1.8], { color: 0xffffff, size: 0.09, opacity: 0.7, sway: 0.1 });
   private spawn = 0;
   private stormSpawn = 2.5;
   private board!: HTMLDivElement;
 
   protected setup(): void {
-    arenaBasics(this.scene, [0x8ec9ff, 0xffe6f2], 0xb8e2ff, -30);
-    // Fluffy cloud floor drifting far below, purely for speed.
-    for (let i = 0; i < 26; i++) {
-      const c = makeCloud(2.2 + (i % 4) * 0.6);
-      c.position.set(((i * 37) % 60) - 30, -11 - (i % 3) * 2, -90 + i * 4);
-      this.scene.add(c);
-      this.scenery.push(c);
-    }
+    daylight(this.scene, { top: 0x2f78dc, bottom: 0xffdcc0, clouds: 1, sun: [7, 12, 9], sunColor: 0xffe8c4, intensity: 2.9, reach: 13, center: [0, 5, -2], haze: [58, 118], fill: [0xd2e8ff, 0xffc9a0, 0.75] });
+    this.sea = water('skyglider', { x: [-140, 140], z: [-150, 30], cells: [1, 1], y: -34, shallow: 0x49b8d8, deep: 0x1a6fae, flow: [0, DRIFT_SPEED], chop: 0.1 });
+    this.scene.add(this.sea);
+    // Floating islands to either side, balloons between them, and a sea of cloud below: purely for speed.
+    const place = (o: THREE.Object3D, x: number, y: number, z: number, s: number, ry = 0) => {
+      o.position.set(x, y, z);
+      o.scale.setScalar(s);
+      o.rotation.y = ry;
+      this.scene.add(o);
+      this.scenery.push(o);
+    };
+    place(makeSkyIsland(0), -20, -7, -30, 1.3, 0.4);
+    place(makeSkyIsland(1), 23, -9, -52, 1.5, 2);
+    place(makeSkyIsland(2), 17, -6, -4, 1, -0.4);
+    place(makeSkyIsland(1), -27, -12, -78, 1.7, 1);
+    place(makeSkyIsland(0), 6, -17, -88, 1.4, 3);
+    place(makeSkyIsland(2), -13, -13, 4, 1, 0.5);
+    place(makeAirship(0xd9402f, 0xffb52e), -15, 7, -60, 1.5);
+    place(makeAirship(0x2f9c94, 0x7a4fc8), 18, 9, -84, 1.7);
+    place(makeAirship(0xf07aa0, 0x2f78dc), -24, 3, -100, 1.6);
+    for (let i = 0; i < 24; i++) place(makeCloud(1), ((i * 37) % 70) - 35, -13 - (i % 4) * 3, -108 + i * 5.2, 2 + (i % 4) * 0.6, i * 1.3);
+    this.sparks = new Burst(new THREE.OctahedronGeometry(1, 0), toon(0xffffff, { roughness: 0.1, emissive: 0x555555 }), 150, 3, -Infinity, 1.8);
+    this.sparks.mesh.castShadow = false;
+    this.scene.add(this.sparks.mesh, this.wind.points);
 
     const n = this.players.length;
     this.players.forEach((p, i) => {
@@ -71,7 +93,7 @@ class SkyGlider extends Minigame {
       p.data.stun = 0;
       // CPUs favor their own side of the sky so they don't all clump together.
       p.data.home = x;
-      p.character.add(this.glider(p.character.def.colors.accent));
+      p.character.add(makeGlider(p.character.def.colors.accent));
     });
 
     this.camera.position.set(0, 8.5, 15);
@@ -82,40 +104,11 @@ class SkyGlider extends Minigame {
     for (let z = -25; z > SPAWN_Z; z -= 12) this.addRing(z);
   }
 
-  /** A delta wing in the player's color, with a bar to hold. */
-  private glider(color: number): THREE.Group {
-    const g = new THREE.Group();
-    const shape = new THREE.Shape();
-    shape.moveTo(0, 1.3);
-    shape.lineTo(1.9, -0.6);
-    shape.lineTo(0, -0.25);
-    shape.lineTo(-1.9, -0.6);
-    shape.closePath();
-    const wing = toonMesh(new THREE.ExtrudeGeometry(shape, { depth: 0.06, bevelEnabled: false }), color, { outline: 0.03 });
-    wing.rotation.x = Math.PI / 2 - 0.15;
-    wing.position.y = 2.25;
-    const stripe = toonMesh(new THREE.BoxGeometry(0.12, 0.02, 1.5), Palette.cream, { outline: false });
-    stripe.position.set(0, 2.27, 0.3);
-    const bar = toonMesh(new THREE.CylinderGeometry(0.04, 0.04, 1.4, 6), Palette.ink, { outline: false });
-    bar.rotation.z = Math.PI / 2;
-    bar.position.set(0, 1.55, 0.25);
-    for (const s of [-1, 1]) {
-      const strut = toonMesh(new THREE.CylinderGeometry(0.03, 0.03, 0.75, 6), Palette.ink, { outline: false });
-      strut.position.set(s * 0.6, 1.9, 0.2);
-      strut.rotation.z = s * 0.3;
-      g.add(strut);
-    }
-    g.add(wing, stripe, bar);
-    return g;
-  }
-
   private addRing(z: number): void {
     const rng = this.game.rng;
     const gold = rng.next() < 0.2;
     const radius = gold ? 0.95 : 1.35;
-    const mesh = toonMesh(new THREE.TorusGeometry(radius, gold ? 0.16 : 0.2, 10, 32), gold ? Palette.yellow : 0x6fb8ff, {
-      outline: 0.04,
-    });
+    const mesh = makeHoop(radius, gold);
     mesh.position.set((rng.next() * 2 - 1) * (X_MAX - 1), Y_MIN + 0.8 + rng.next() * (Y_MAX - Y_MIN - 1.6), z);
     this.scene.add(mesh);
     this.rings.push({ mesh, radius, value: gold ? 3 : 1, taken: false, fade: 0 });
@@ -124,22 +117,12 @@ class SkyGlider extends Minigame {
   private addStorm(): void {
     const rng = this.game.rng;
     const mesh = new THREE.Group();
-    const puffs: [number, number, number, number][] = [
-      [0, 0, 0, 1],
-      [0.85, -0.15, 0.1, 0.75],
-      [-0.85, -0.1, 0, 0.75],
-      [0.25, 0.5, -0.1, 0.65],
-    ];
-    for (const [x, y, z, r] of puffs) {
-      const puff = toonMesh(new THREE.SphereGeometry(r, 16, 12), 0x6b6585, { outline: 0.05 });
-      puff.castShadow = false;
-      puff.position.set(x, y, z);
-      mesh.add(puff);
-    }
-    const bolt = toonMesh(new THREE.ConeGeometry(0.22, 1.2, 4), Palette.yellow, { outline: 0.02 });
-    bolt.rotation.x = Math.PI;
-    bolt.position.y = -1.1;
-    mesh.add(bolt);
+    const bolt = makeBolt();
+    bolt.position.y = -0.42;
+    const flash = glow(0xa9b8ff, 5, 0.35);
+    flash.position.set(0, -0.6, 0.6);
+    bolt.add(flash);
+    mesh.add(makeThunderhead(), bolt);
     mesh.position.set((rng.next() * 2 - 1) * (X_MAX - 1.5), Y_MIN + 1 + rng.next() * (Y_MAX - Y_MIN - 2), SPAWN_Z);
     this.scene.add(mesh);
     this.storms.push({ mesh, radius: 1.3, bolt });
@@ -292,6 +275,7 @@ class SkyGlider extends Minigame {
         }
         if (winner) {
           r.taken = true;
+          this.sparks.emit(r.mesh.position, r.value > 1 ? 40 : 18, { color: r.value > 1 ? [0xffd23f, 0xfff0b8, 0xff6f9a] : [0x5fb8ff, 0xc6f2ff, 0xffffff], speed: 5, size: 0.11, life: 0.9, spread: r.radius * 0.7 });
           winner.data.score = (winner.data.score as number) + r.value;
           winner.character.setExpression('happy');
           this.game.audio.play(r.value > 1 ? 'star' : 'coin');
@@ -319,6 +303,7 @@ class SkyGlider extends Minigame {
             p.data.vy = 0;
             p.character.setExpression('surprised');
             this.game.audio.play('boom');
+            this.sparks.emit(b, 22, { color: [0xffe14a, 0xffffff, 0x9a8cff], speed: 6, size: 0.09, life: 0.6 });
           }
         }
       }
@@ -338,9 +323,12 @@ class SkyGlider extends Minigame {
       p.character.rig.body.position.y = Math.sin(this.t * 2.5 + p.seat) * 0.08;
     }
     for (const c of this.scenery) {
-      c.position.z += dt * FORWARD * 0.5;
-      if (c.position.z > 20) c.position.z -= 110;
+      c.position.z += dt * DRIFT_SPEED;
+      if (c.position.z > 24) c.position.z -= 126;
     }
+    (this.sea.userData.time as { value: number }).value += dt;
+    this.wind.update(dt);
+    this.sparks.update(dt);
     for (const s of this.storms) s.bolt.visible = Math.floor(this.t * 6 + s.mesh.position.x) % 3 !== 0;
     for (const r of this.rings) if (!r.taken) r.mesh.rotation.z += dt * (r.value > 1 ? 3 : 1);
   }

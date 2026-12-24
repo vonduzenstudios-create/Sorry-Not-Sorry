@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { pumpTheme } from '../audio/songs/minigameThemes';
-import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { css } from '../render/palette';
+import { toon } from '../render/toon';
 import { cpuMash, scorePanel, topScorers } from './common';
+import { Burst, daylight, scatter } from './landscape';
+import { makeBalloon, makeFootlight, makeKnot, makeNeedle, makePlunger, makePump, makeStageCloud, makeStageSun, makeTheatre, makeWings } from './pumppopProps';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 /** Pumps needed to pop a balloon. */
@@ -14,12 +15,12 @@ const SPACING = 3.4;
 
 interface Rig {
   balloon: THREE.Mesh;
-  plunger: THREE.Group;
+  plunger: THREE.Mesh;
   knot: THREE.Mesh;
+  needle: THREE.Mesh;
   /** Plunger travel animation, 1 right after a pump. */
   push: number;
   popped: boolean;
-  bits: THREE.Mesh[];
 }
 
 /**
@@ -30,26 +31,34 @@ class PumpPumpPop extends Minigame {
   readonly timeLimit = 25;
   private rigs = new Map<MinigamePlayer, Rig>();
   private board!: HTMLDivElement;
+  private sun = makeStageSun();
+  private clouds: THREE.Mesh[] = [];
+  private shreds!: Burst;
+  private confetti!: Burst;
 
   protected setup(): void {
-    arenaBasics(this.scene, [0xffb8d8, 0xfff2c8], 0xffd7a8, -0.05);
-    // Circus stage with striped tent wall behind.
-    const stage = toonMesh(new THREE.BoxGeometry(16, 0.5, 6), 0xc98a5a, { outline: 0.05 });
-    stage.position.set(0, -0.25, 0);
-    this.scene.add(stage);
-    for (let i = 0; i < 12; i++) {
-      const stripe = toonMesh(new THREE.BoxGeometry(1.6, 9, 0.3), i % 2 ? Palette.cream : Palette.coral, { outline: false });
-      stripe.position.set(-8.8 + i * 1.6, 4, -4);
-      this.scene.add(stripe);
+    daylight(this.scene, { top: 0x2a1b4a, bottom: 0x6b3a5e, clouds: 0, sun: [5, 11, 12], sunColor: 0xffe2b8, intensity: 2.7, reach: 13, fill: [0xffd9b0, 0x7a3a50, 0.55] });
+    this.scene.add(makeTheatre(), makeWings());
+    this.sun.position.set(0, 3.1, -5.35);
+    this.sun.scale.setScalar(1.25);
+    this.scene.add(this.sun);
+    [[-5.6, 5.2, -4.7, 0], [-2.7, 6.1, -4.95, 1], [3.3, 5.9, -4.95, 0], [6.1, 4.7, -4.7, 1]].forEach(([x, y, z, kind]) => {
+      const cloud = makeStageCloud(kind);
+      cloud.position.set(x, y, z);
+      cloud.userData.x = x;
+      this.scene.add(cloud);
+      this.clouds.push(cloud);
+    });
+    this.scene.add(scatter(makeFootlight(), Array.from({ length: 13 }, (_, i) => ({ at: [-9.6 + i * 1.6, 0, 3.75] }))));
+    // The footlights' warmth, gathered into two cheap lamps.
+    for (const x of [-4.5, 4.5]) {
+      const lamp = new THREE.PointLight(0xffb060, 5, 12, 1.6);
+      lamp.position.set(x, 0.9, 4.3);
+      this.scene.add(lamp);
     }
-    const bunting = new THREE.Group();
-    for (let i = 0; i < 16; i++) {
-      const flag = toonMesh(new THREE.ConeGeometry(0.3, 0.6, 3), [Palette.yellow, Palette.mint, Palette.violet, Palette.sky][i % 4], { outline: 0.02 });
-      flag.rotation.x = Math.PI;
-      flag.position.set(-8 + i * 1.07, 7.2 - Math.sin((i / 15) * Math.PI) * 0.8, -3.6);
-      bunting.add(flag);
-    }
-    this.scene.add(bunting);
+    this.shreds = new Burst(new THREE.TetrahedronGeometry(1).scale(1, 0.18, 0.6), toon(0xffffff, { roughness: 0.2 }), 120, 16, 0.04);
+    this.confetti = new Burst(new THREE.BoxGeometry(1, 0.06, 0.6), toon(0xffffff, { roughness: 0.4 }), 160, 5, 0.03, 1.6);
+    this.scene.add(this.shreds.mesh, this.confetti.mesh);
 
     const n = this.players.length;
     this.players.forEach((p, i) => {
@@ -60,25 +69,19 @@ class PumpPumpPop extends Minigame {
       // CPUs mash at their own pace for the whole game.
       p.data.rate = 6 + this.game.rng.next() * 2.6;
 
-      const pump = toonMesh(new THREE.CylinderGeometry(0.28, 0.32, 1.1, 16), Palette.sky, { outline: 0.03 });
-      pump.position.set(x + 0.4, 0.55, 1.2);
-      const plunger = new THREE.Group();
-      const rod = toonMesh(new THREE.CylinderGeometry(0.06, 0.06, 0.8, 8), Palette.cream, { outline: 0.02 });
-      rod.position.y = 0.4;
-      const handle = toonMesh(new THREE.CylinderGeometry(0.08, 0.08, 0.8, 8), Palette.ink, { outline: false });
-      handle.rotation.z = Math.PI / 2;
-      handle.position.y = 0.8;
-      plunger.add(rod, handle);
+      const color = p.character.def.colors.accent;
+      const pump = makePump(color);
+      pump.position.set(x + 0.4, 0, 1.2);
+      const plunger = makePlunger(color);
       plunger.position.set(x + 0.4, 1.1, 1.2);
-      const hose = toonMesh(new THREE.TorusGeometry(0.5, 0.05, 6, 16, Math.PI), Palette.ink, { outline: false });
-      hose.position.set(x + 0.9, 0.3, 1.2);
-      hose.rotation.z = Math.PI;
-      const balloon = toonMesh(new THREE.SphereGeometry(1, 24, 18), p.character.def.colors.accent, { outline: 0.03 });
+      const needle = makeNeedle();
+      needle.position.set(x + 0.4, 0.72, 1.565);
+      const balloon = makeBalloon(color);
       balloon.position.set(x + 1.4, 1, 0.8);
-      const knot = toonMesh(new THREE.ConeGeometry(0.12, 0.2, 8), p.character.def.colors.accent, { outline: 0.02 });
-      knot.position.set(x + 1.4, 0.15, 0.8);
-      this.scene.add(pump, plunger, hose, balloon, knot);
-      this.rigs.set(p, { balloon, plunger, knot, push: 0, popped: false, bits: [] });
+      const knot = makeKnot(color);
+      knot.position.set(x + 1.4, 0.22, 0.8);
+      this.scene.add(pump, plunger, needle, balloon, knot);
+      this.rigs.set(p, { balloon, plunger, knot, needle, push: 0, popped: false });
       this.size(p);
     });
 
@@ -93,6 +96,7 @@ class PumpPumpPop extends Minigame {
     const s = 0.25 + (p.data.air as number) / FULL;
     rig.balloon.scale.set(s, s * 1.12, s);
     rig.balloon.position.y = 0.25 + s * 1.12;
+    rig.needle.rotation.z = 2.2 - Math.min(1, (p.data.air as number) / FULL) * 4.4;
   }
 
   private renderScore(): void {
@@ -108,14 +112,10 @@ class PumpPumpPop extends Minigame {
     rig.knot.visible = false;
     this.game.audio.play('pop');
     this.game.audio.play('boom');
-    // Rubbery scraps fly out (visual only, so Math.random is fine here).
-    for (let i = 0; i < 10; i++) {
-      const bit = toonMesh(new THREE.TetrahedronGeometry(0.18), p.character.def.colors.accent, { outline: false });
-      bit.position.copy(rig.balloon.position);
-      bit.userData.vel = new THREE.Vector3((Math.random() - 0.5) * 8, Math.random() * 6 + 2, (Math.random() - 0.5) * 4);
-      this.scene.add(bit);
-      rig.bits.push(bit);
-    }
+    const color = p.character.def.colors.accent;
+    const at = rig.balloon.position;
+    this.shreds.emit(at, 70, { color: [color, new THREE.Color(color).multiplyScalar(0.55).getHex()], speed: 9, up: 3, size: 0.2, life: 1.8, spread: 0.7 });
+    this.confetti.emit(at, 110, { color: [0xffd25a, 0xff5b6e, 0x3fc7c0, 0xfff6e2, color], speed: 7, up: 5, size: 0.13, life: 3.4, spread: 0.5 });
   }
 
   play(dt: number): void {
@@ -154,17 +154,11 @@ class PumpPumpPop extends Minigame {
       rig.push = Math.max(0, rig.push - dt * 7);
       rig.plunger.position.y = 1.1 - rig.push * 0.45;
       if (rig.push < 0.4 && p.character.pose === 'jump') p.character.pose = 'idle';
-      for (const bit of rig.bits) {
-        const v = bit.userData.vel as THREE.Vector3;
-        v.y -= 20 * dt;
-        bit.position.addScaledVector(v, dt);
-        bit.rotation.x += dt * 9;
-        if (bit.position.y < 0.05) {
-          bit.position.y = 0.05;
-          v.set(0, 0, 0);
-        }
-      }
     }
+    this.sun.rotation.z += dt * 0.12;
+    this.clouds.forEach((c, i) => void (c.position.x = (c.userData.x as number) + Math.sin(this.t * 0.4 + i * 1.9) * 0.35));
+    this.shreds.update(dt);
+    this.confetti.update(dt);
   }
 
   protected standing(p: MinigamePlayer): number | number[] {
