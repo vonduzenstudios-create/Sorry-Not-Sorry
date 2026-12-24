@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { stompTheme } from '../audio/songs/fuseStompThemes';
 import type { Button } from '../input/input';
 import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
 import { scorePanel, topScorers } from './common';
+import { buildDisco, dancePad, noteBoard, type Disco } from './sets/disco';
+import { Bits } from './scenic';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const BPM = 120;
@@ -23,7 +23,7 @@ const SPACING = 3;
 
 type Key = 'a' | 'b' | 'x' | 'y';
 const KEYS: readonly Key[] = ['a', 'b', 'x', 'y'];
-const KEY_COLORS: Record<Key, number> = { a: Palette.green, b: Palette.coral, x: 0x6fb4ff, y: Palette.yellow };
+const KEY_COLORS: Record<Key, number> = { a: 0x1fbf5a, b: 0xf03a3a, x: 0x2f86ff, y: 0xffb310 };
 const KEY_NOTES: Record<Key, string> = { a: 'A5', b: 'C6', x: 'E6', y: 'G6' };
 
 type Judgement = 'perfect' | 'good' | 'miss';
@@ -47,11 +47,14 @@ interface Lane {
   plan: { at: number; key: Key | null }[];
 }
 
+/** Draws at twice the given size, so the art stays crisp on big screens. */
 function canvasTexture(draw: (g: CanvasRenderingContext2D) => void, w = 128, h = 128): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  draw(canvas.getContext('2d')!);
+  canvas.width = w * 2;
+  canvas.height = h * 2;
+  const ctx = canvas.getContext('2d')!;
+  ctx.scale(2, 2);
+  draw(ctx);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -59,14 +62,29 @@ function canvasTexture(draw: (g: CanvasRenderingContext2D) => void, w = 128, h =
 
 function buttonTexture(key: Key): THREE.CanvasTexture {
   return canvasTexture((g) => {
-    g.fillStyle = css(Palette.ink);
+    // Domed arcade button: dark collar, colored cap lit from above, glossy highlight.
+    const disc = (r: number, fill: string | CanvasGradient, y = 64) => {
+      g.fillStyle = fill;
+      g.beginPath();
+      g.arc(64, y, r, 0, Math.PI * 2);
+      g.fill();
+    };
+    disc(62, '#fff4dc');
+    disc(57, '#1b1330');
+    const cap = g.createRadialGradient(64, 42, 6, 64, 64, 54);
+    cap.addColorStop(0, css(new THREE.Color(KEY_COLORS[key]).lerp(new THREE.Color(0xffffff), 0.35).getHex()));
+    cap.addColorStop(0.55, css(KEY_COLORS[key]));
+    cap.addColorStop(1, css(new THREE.Color(KEY_COLORS[key]).multiplyScalar(0.4).getHex()));
+    disc(51, cap);
+    g.fillStyle = 'rgba(255,255,255,0.32)';
     g.beginPath();
-    g.arc(64, 64, 60, 0, Math.PI * 2);
+    g.ellipse(64, 34, 31, 14, 0, 0, Math.PI * 2);
     g.fill();
-    g.fillStyle = css(KEY_COLORS[key]);
-    g.beginPath();
-    g.arc(64, 64, 50, 0, Math.PI * 2);
-    g.fill();
+    g.fillStyle = 'rgba(20,10,40,0.55)';
+    g.font = '900 64px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(key.toUpperCase(), 64, 72);
     g.fillStyle = css(Palette.cream);
     g.font = '900 64px system-ui, sans-serif';
     g.textAlign = 'center';
@@ -138,8 +156,8 @@ class BoogieStomp extends Minigame {
   private chart: Note[] = [];
   private lanes = new Map<MinigamePlayer, Lane>();
   private board!: HTMLDivElement;
-  private tiles: THREE.Mesh[] = [];
-  private lights: THREE.Mesh[] = [];
+  private disco!: Disco;
+  private sparks!: Bits;
   private clock = 0;
   private beat = -1;
   private readonly words: Record<Judgement, THREE.CanvasTexture> = {
@@ -149,34 +167,8 @@ class BoogieStomp extends Minigame {
   };
 
   protected setup(): void {
-    arenaBasics(this.scene, [0x3a2a6a, 0xb07ad8], 0x2a1f4a, -6);
-    // Light-up dance floor.
-    for (let i = -6; i <= 6; i++) {
-      for (let j = -3; j <= 1; j++) {
-        const tile = new THREE.Mesh(
-          new THREE.BoxGeometry(0.96, 0.2, 0.96),
-          new THREE.MeshBasicMaterial({ color: Palette.lavender }),
-        );
-        tile.position.set(i, -0.1, j);
-        tile.userData.phase = (i * 3 + j * 5 + 40) % 4;
-        this.scene.add(tile);
-        this.tiles.push(tile);
-      }
-    }
-    const stage = toonMesh(new THREE.BoxGeometry(13.4, 0.6, 5.4), Palette.ink, { outline: 0.05 });
-    stage.position.set(0, -0.5, -1);
-    this.scene.add(stage);
-    // Spinning mirror ball and a row of party lights.
-    const ball = toonMesh(new THREE.IcosahedronGeometry(0.8, 1), 0xd8d8f0, { outline: 0.03 });
-    ball.position.set(0, 8.6, -2.6);
-    ball.name = 'ball';
-    this.scene.add(ball);
-    for (let i = 0; i < 6; i++) {
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), new THREE.MeshBasicMaterial({ color: Palette.rose }));
-      bulb.position.set(-6.25 + i * 2.5, 8.6, -3);
-      this.scene.add(bulb);
-      this.lights.push(bulb);
-    }
+    this.disco = buildDisco(this.scene);
+    this.sparks = new Bits(this.scene, 160, { glow: 3, gravity: 8 });
 
     const rng = this.game.rng;
     this.chart = makeChart(() => rng.next());
@@ -193,11 +185,11 @@ class BoogieStomp extends Minigame {
       p.data.hop = 0;
       p.data.vy = 0;
 
-      const strip = toonMesh(new THREE.BoxGeometry(1.5, LANE_TOP - HIT_Y + 1.6, 0.2), 0x4a3a7a, { outline: 0.04 });
+      const accent = p.character.def.colors.accent;
+      const boardH = LANE_TOP - HIT_Y + 1.6;
+      const strip = noteBoard(boardH, HIT_Y - (LANE_TOP + HIT_Y) / 2, accent);
       strip.position.set(x, (LANE_TOP + HIT_Y) / 2, -1.6);
-      const edge = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 0.05), new THREE.MeshBasicMaterial({ color: p.character.def.colors.accent }));
-      edge.position.set(x, HIT_Y, -1.48);
-      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 0.08, 28), new THREE.MeshBasicMaterial({ color: p.character.def.colors.accent }));
+      const pad = dancePad(accent);
       pad.position.set(x, 0.04, 0);
       const ring = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringTex, depthWrite: false }));
       ring.position.set(x, HIT_Y, -1.4);
@@ -207,7 +199,7 @@ class BoogieStomp extends Minigame {
       label.position.set(x, HIT_Y - 0.9, -1);
       label.visible = false;
       label.renderOrder = 5;
-      this.scene.add(strip, edge, pad, ring, label);
+      this.scene.add(strip, pad, ring, label);
 
       const sprites = this.chart.map((note) => {
         const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: btnTex[note.key], transparent: true }));
@@ -269,6 +261,7 @@ class BoogieStomp extends Minigame {
     p.data.combo = combo;
     p.data.score = (p.data.score as number) + (j === 'perfect' ? 3 : 1) + (combo % 10 === 0 ? 5 : 0);
     lane.flash = 1;
+    this.sparks.burst(lane.ring.position, [KEY_COLORS[this.chart[idx].key], 0xffffff], j === 'perfect' ? 18 : 7, { speed: 3.2, up: 4, life: 0.5, size: 0.07 });
     c.setExpression('happy');
     c.pose = 'jump';
     p.data.vy = 4.5;
@@ -293,11 +286,7 @@ class BoogieStomp extends Minigame {
     const beat = Math.floor((this.clock - OFFSET) / BEAT);
     if (beat !== this.beat) {
       this.beat = beat;
-      for (const t of this.tiles) {
-        const on = (t.userData.phase as number) === ((beat % 4) + 4) % 4;
-        (t.material as THREE.MeshBasicMaterial).color.setHex(on ? [Palette.rose, Palette.sky, Palette.butter, Palette.mint][beat & 3] : Palette.lavender);
-      }
-      this.lights.forEach((l, i) => (l.material as THREE.MeshBasicMaterial).color.setHex((i + beat) % 2 ? Palette.rose : Palette.butter));
+      this.disco.step(beat);
     }
 
     for (const p of this.players) {
@@ -357,8 +346,8 @@ class BoogieStomp extends Minigame {
       if (c.pose === 'idle') c.scale.set(1 + pulse * 0.04, 1 - pulse * 0.06, 1 + pulse * 0.04);
       else c.scale.setScalar(1);
     }
-    const ball = this.scene.getObjectByName('ball');
-    if (ball) ball.rotation.y += dt * 1.2;
+    this.disco.update(this.t, pulse);
+    this.sparks.update(dt);
   }
 
   protected standing(p: MinigamePlayer): number | number[] {

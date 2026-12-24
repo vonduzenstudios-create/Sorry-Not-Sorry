@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { chuteTheme } from '../audio/songs/sledTank';
-import { css, Palette } from '../render/palette';
-import { addLights, skyDome } from '../render/environment';
-import { toon, toonMesh } from '../render/toon';
+import { css } from '../render/palette';
 import { scorePanel } from './common';
+import { bobsled, buildValley, type Valley } from './sets/chute';
+import { Bits } from './scenic';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 /** Track length to the finish line, plus a run-out past it. */
@@ -39,6 +39,8 @@ const LEAN = 14;
 const SWAY_DAMP = 3;
 const BOOST = 4.5;
 const BOOST_CD = 2.5;
+/** Toward the low morning sun. */
+const SUN = new THREE.Vector3(9, 11, 5).normalize();
 /** Two A presses this close together count as one push. */
 const SYNC = 0.25;
 
@@ -128,19 +130,19 @@ class ChillyChute extends Minigame {
   private sleds: Sled[] = [];
   private clock = 0;
   private board!: HTMLDivElement;
-  private sun!: THREE.DirectionalLight;
-  private sky!: THREE.Mesh;
+  private valley!: Valley;
+  private spray!: Bits;
+  private chips!: Bits;
   private teamColors: number[] = [];
   private camAt = new THREE.Vector3();
   private camLook = new THREE.Vector3();
 
   protected setup(): void {
-    this.sky = skyDome(0x9fd0ff, 0xf4f0ff);
-    this.scene.add(this.sky);
-    this.sun = addLights(this.scene);
-    this.scene.add(this.sun.target);
-    this.camera.far = 600;
-    this.buildTrack();
+    this.valley = buildValley(this.scene, this.camera, this.course, LANE + ROOM + 0.45, FINISH);
+    this.scene.add(this.valley.sun.target);
+    this.camera.far = 900;
+    this.spray = new Bits(this.scene, 260, { smoke: true, geo: new THREE.IcosahedronGeometry(1, 1), gravity: 5, drag: 1.4 });
+    this.chips = new Bits(this.scene, 90, { gravity: 12 });
 
     this.teamColors = [0, 1].map((t) => this.players.find((p) => p.team === t)!.character.def.colors.accent);
     for (const team of [0, 1]) {
@@ -172,131 +174,9 @@ class ChillyChute extends Minigame {
     this.renderScore();
   }
 
-  /** Ribbon along the course between two (offset, height) edges. */
-  private strip(offA: number, upA: number, offB: number, upB: number, color: number, from = 0, to = this.course.length): THREE.Mesh {
-    const pos: number[] = [];
-    const idx: number[] = [];
-    const a = new THREE.Vector3();
-    const b = new THREE.Vector3();
-    let n = 0;
-    for (let s = from; s <= to; s += 1) {
-      this.course.point(s, offA, upA, a);
-      this.course.point(s, offB, upB, b);
-      pos.push(a.x, a.y, a.z, b.x, b.y, b.z);
-      if (n > 0) {
-        const i = n * 2;
-        idx.push(i - 2, i - 1, i, i - 1, i + 1, i);
-      }
-      n++;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setIndex(idx);
-    geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, toon(color));
-    (mesh.material as THREE.Material).side = THREE.DoubleSide;
-    mesh.receiveShadow = true;
-    this.scene.add(mesh);
-    return mesh;
-  }
-
-  private buildTrack(): void {
-    const edge = LANE + ROOM + 0.45;
-    // Ice floor, the walls either side, and the divider down the middle.
-    this.strip(-edge, 0, edge, 0, 0xdff6ff);
-    for (const side of [-1, 1]) {
-      this.strip(side * edge, 0, side * edge, 0.9, 0x9fd4ff);
-      this.strip(side * edge, 0.9, side * (edge + 0.4), 0.9, Palette.cream);
-      this.strip(side * (edge + 0.4), 0.9, side * (edge + 0.4), -0.3, 0x9fd4ff);
-      this.strip(side * 0.22, 0, side * 0.22, 0.55, Palette.cream);
-      // Snowy shoulders the chute is carved into.
-      this.strip(side * (edge + 0.4), -0.3, side * 15, -1.2, 0xf6f8ff);
-    }
-    this.strip(-0.22, 0.55, 0.22, 0.55, 0xc8e6ff);
-    const valley = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), new THREE.MeshBasicMaterial({ color: 0xe6e8ff }));
-    valley.rotation.x = -Math.PI / 2;
-    valley.position.set(0, -75, -150);
-    this.scene.add(valley);
-
-    // Pines along the shoulders, placed by a fixed hash so every peer agrees.
-    const spots: THREE.Vector3[] = [];
-    for (let s = 4; s < this.course.length; s += 3.5) {
-      const h = Math.abs(Math.sin(s * 12.9898) * 43758.5453) % 1;
-      const side = Math.floor(s / 3.5) % 2 ? 1 : -1;
-      spots.push(this.course.point(s, side * (edge + 2.2 + h * 9), -0.6 - h * 0.6));
-    }
-    const dummy = new THREE.Object3D();
-    const tiers = [
-      { geo: new THREE.CylinderGeometry(0.15, 0.2, 0.8, 6), color: 0x8a6040, y: 0.4, scale: 1 },
-      { geo: new THREE.ConeGeometry(1.1, 1.8, 8), color: 0x5fb08a, y: 1.4, scale: 1 },
-      { geo: new THREE.ConeGeometry(0.8, 1.4, 8), color: 0x6cc39a, y: 2.2, scale: 1 },
-      { geo: new THREE.ConeGeometry(0.45, 0.6, 8), color: Palette.cream, y: 2.85, scale: 1 },
-    ];
-    for (const tier of tiers) {
-      const inst = new THREE.InstancedMesh(tier.geo, toon(tier.color), spots.length);
-      inst.castShadow = true;
-      spots.forEach((p, i) => {
-        const k = 0.8 + (i % 4) * 0.15;
-        dummy.position.set(p.x, p.y + tier.y * k, p.z);
-        dummy.scale.setScalar(k);
-        dummy.updateMatrix();
-        inst.setMatrixAt(i, dummy.matrix);
-      });
-      this.scene.add(inst);
-    }
-
-    // Start gate, finish arch and distance flags.
-    for (const [s, color] of [
-      [0, Palette.cream],
-      [FINISH, Palette.coral],
-    ] as const) {
-      const h = this.course.headingAt(s);
-      const arch = new THREE.Group();
-      for (const side of [-1, 1]) {
-        const post = toonMesh(new THREE.CylinderGeometry(0.15, 0.15, 3.6, 10), Palette.ink, { outline: false });
-        post.position.set(side * (edge + 0.2), 1.8, 0);
-        arch.add(post);
-      }
-      const banner = toonMesh(new THREE.BoxGeometry(edge * 2 + 0.8, 0.7, 0.12), color, { outline: 0.03 });
-      banner.position.y = 3.4;
-      arch.add(banner);
-      if (s === FINISH) {
-        for (let i = 0; i < 8; i++) {
-          const check = new THREE.Mesh(new THREE.PlaneGeometry(edge / 4, 0.6), new THREE.MeshBasicMaterial({ color: i % 2 ? Palette.ink : Palette.cream }));
-          check.rotation.x = -Math.PI / 2;
-          check.position.set(-edge + (i + 0.5) * (edge / 4), 0.02, 0);
-          arch.add(check);
-        }
-      }
-      arch.position.copy(this.course.point(s));
-      arch.rotation.y = -h;
-      this.scene.add(arch);
-    }
-    for (let s = 40; s < FINISH; s += 40) {
-      for (const side of [-1, 1]) {
-        const flag = toonMesh(new THREE.ConeGeometry(0.22, 0.6, 3), side > 0 ? Palette.coral : Palette.violet, { outline: 0.02 });
-        flag.position.copy(this.course.point(s, side * (edge + 0.2), 1.3));
-        this.scene.add(flag);
-      }
-    }
-  }
-
   private buildSled(color: number): THREE.Group {
     const g = new THREE.Group();
-    const body = toonMesh(new THREE.BoxGeometry(0.95, 0.45, 2.1), color, { outline: 0.03 });
-    body.position.y = 0.3;
-    const nose = toonMesh(new THREE.SphereGeometry(0.48, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), color, { outline: 0.03 });
-    nose.rotation.x = Math.PI / 2;
-    nose.scale.set(1, 1.3, 0.48);
-    nose.position.set(0, 0.3, 1.05);
-    const stripe = toonMesh(new THREE.BoxGeometry(0.97, 0.1, 2.12), Palette.cream, { outline: false });
-    stripe.position.y = 0.38;
-    g.add(body, nose, stripe);
-    for (const side of [-1, 1]) {
-      const runner = toonMesh(new THREE.BoxGeometry(0.08, 0.08, 2.3), Palette.ink, { outline: false });
-      runner.position.set(side * 0.35, 0.04, 0.05);
-      g.add(runner);
-    }
+    g.add(bobsled(color));
     g.rotation.order = 'YXZ';
     return g;
   }
@@ -321,9 +201,10 @@ class ChillyChute extends Minigame {
     this.camLook.lerp(look, k);
     this.camera.position.copy(this.camAt);
     this.camera.lookAt(this.camLook);
-    this.sky.position.copy(this.camAt);
-    this.course.point(mid, 0, 0, this.sun.target.position);
-    this.sun.position.copy(this.sun.target.position).add(new THREE.Vector3(8, 14, 6));
+    const { sky, sun } = this.valley;
+    sky.position.copy(this.camAt);
+    this.course.point(mid, 0, 0, sun.target.position);
+    sun.position.copy(sun.target.position).addScaledVector(SUN, 45);
   }
 
   private renderScore(): void {
@@ -404,6 +285,7 @@ class ChillyChute extends Minigame {
         if (sl.hitCd <= 0 && Math.abs(sl.latV) > 0.4) {
           sl.v *= 0.72;
           sl.hitCd = 0.35;
+          this.chips.burst(sl.group.position.clone().add(new THREE.Vector3(0, 0.4, 0)), [0xffffff, 0xaee4ff, 0x6fc4f0], 24, { speed: 5, up: 4, life: 0.8, size: 0.1, spread: 0.6 });
           this.game.audio.play('jump');
           for (const p of sl.crew) p.character.setExpression('surprised');
         }
@@ -436,6 +318,16 @@ class ChillyChute extends Minigame {
         c.rotation.z += ((((p.data.lean as number) ?? 0) * 0.45) - c.rotation.z) * Math.min(1, dt * 10);
       }
     }
+    this.valley.update(this.t, Math.max(this.sleds[0].s, this.sleds[1].s));
+    const at = new THREE.Vector3();
+    for (const sl of this.sleds) {
+      // Powder thrown up behind the runners, more of it at speed and in slides.
+      if (Math.random() * 14 > sl.v + Math.abs(sl.latV) * 3) continue;
+      sl.group.localToWorld(at.set((Math.random() - 0.5) * 0.8, 0.08, -1.15));
+      this.spray.burst(at, [0xffffff, 0xdceeff], 1, { speed: 0.7, up: 1.7, life: 0.65, size: 0.13 });
+    }
+    this.spray.update(dt);
+    this.chips.update(dt);
     // Sleds coast through the run-out once the race is called.
     if (this.winners) {
       for (const sl of this.sleds) {

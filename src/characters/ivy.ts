@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { modelMesh, Model } from '../render/model';
+import { keep } from '../render/release';
 import { blend, block, carve, lock, overlap, ringY, taper } from '../render/sculpt';
 import { between, buildHumanRig, rib, scalp, strand, TORSO_BOX, trunk } from './anatomy';
 import type { CharacterDef } from './roster';
@@ -18,7 +19,7 @@ function tail(): THREE.BufferGeometry {
   if (tailGeo) return tailGeo;
   const lick = (x: number, z: number, len: number, r: number) =>
     lock([[x * 0.2, 0.02, z * 0.2], [x * 0.9, -0.02, -0.11 + z], [x * 1.4, -0.2 * len, -0.17 + z], [x * 0.9, -0.42 * len, -0.09 + z * 0.6], [x * 0.3, -0.56 * len, -0.15]], taper(r, 0.02), 9);
-  tailGeo = new Model()
+  const model = new Model()
     .sculpt(blend(0.018, lick(0, 0, 1.05, 0.1), lick(-0.08, 0.02, 0.92, 0.075), lick(0.08, 0.02, 0.88, 0.075), lick(0.04, -0.05, 1, 0.075), lick(-0.05, -0.05, 0.8, 0.07)), HAIR, {
       cell: 0.021,
       min: [-0.28, -0.72, -0.42],
@@ -26,9 +27,8 @@ function tail(): THREE.BufferGeometry {
       finish: 'fur',
       roughness: 0.5,
       paint: (c, _x, y) => void c.lerp(new THREE.Color(HAIR_TIP), THREE.MathUtils.smoothstep(-y, 0.1, 0.5) * 0.7),
-    })
-    .geometry();
-  return tailGeo;
+    });
+  return (tailGeo = keep(model.geometry()));
 }
 
 /** Ivy: high ponytail, cropped violet bomber over a cream tee, and boots. */
