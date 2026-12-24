@@ -21,6 +21,7 @@ const CODES: Record<string, SpaceType> = {
 export class BoardBuilder {
   readonly spaces: Space[] = [];
   private loopIds: number[] = [];
+  private names = new Map<string, number>();
 
   /** Samples `types` evenly along a closed Catmull-Rom curve through `points` (x, z). */
   loop(points: [number, number][], types: string): this {
@@ -61,6 +62,38 @@ export class BoardBuilder {
     this.spaces[this.loopIds[from]].next.push(ids[0]);
     if (gate) this.spaces[ids[0]].gate = true;
     return this;
+  }
+
+  /** A named space at (x, z), optionally at height y, for `link` to join up. */
+  node(name: string, [x, z, y = 0]: [number, number, number?], code: string): this {
+    if (this.names.has(name)) throw new Error(`Board space named twice: ${name}`);
+    this.names.set(name, this.add(new THREE.Vector3(x, y, z), parseCodes(code)[0]));
+    return this;
+  }
+
+  /**
+   * A one-way path between two named spaces, bending through `via`
+   * ([x, z] or [x, z, y]), with one space per code in `types`. With no codes
+   * the two are direct neighbors. Returns through `ids` the spaces it added.
+   */
+  link(from: string, to: string, via: [number, number, number?][], types: string, opts: { gate?: boolean; ids?: number[] } = {}): this {
+    const [a, b] = [this.id(from), this.id(to)];
+    const codes = parseCodes(types);
+    const curve = new THREE.CatmullRomCurve3([this.spaces[a].pos, ...via.map(([x, z, y = 0]) => new THREE.Vector3(x, y, z)), this.spaces[b].pos], false, 'centripetal');
+    const pts = curve.getSpacedPoints(codes.length + 1).slice(1, -1);
+    const ids = pts.map((p, i) => this.add(p, codes[i]));
+    const chain = [a, ...ids, b];
+    for (let i = 1; i < chain.length; i++) this.spaces[chain[i - 1]].next.push(chain[i]);
+    if (opts.gate) this.spaces[chain[1]].gate = true;
+    opts.ids?.push(...ids);
+    return this;
+  }
+
+  /** Id of a named space. */
+  id(name: string): number {
+    const id = this.names.get(name);
+    if (id === undefined) throw new Error(`No board space named ${name}`);
+    return id;
   }
 
   loopId(index: number): number {
