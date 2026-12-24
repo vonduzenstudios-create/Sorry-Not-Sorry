@@ -3,6 +3,7 @@ import { hollowHill } from './manor';
 import { dustyGulch } from './western';
 import { jadeTemple } from './jungle';
 import { pirateCove } from './pirate';
+import { bubbleReef } from './reef';
 import { starStation } from './space';
 import type { BoardDef } from './types';
 
@@ -14,4 +15,5 @@ export const BOARDS: Record<string, () => BoardDef> = {
   jungle: jadeTemple,
   mountain: frostbitePeak,
   manor: hollowHill,
+  reef: bubbleReef,
 };

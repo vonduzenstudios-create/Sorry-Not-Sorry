@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import { swordTheme } from '../audio/songs/graveSwordThemes';
-import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { cachedModel, Model, modelMesh } from '../render/model';
+import { css } from '../render/palette';
+import { makeCloud } from '../render/props';
+import { bevelBox, bevelCylinder } from '../render/refine';
+import { block, blend, ripple, type Sdf } from '../render/sculpt';
+import type { SurfaceMaterial } from '../render/toon';
 import { face, fall, knockOut, moveAnim, ring, scorePanel, separate, stick } from './common';
+import { bush, copies, grassTuft, lamp, Motes, noise2, painted, rock, smooth, stage } from './setdressing';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const RADIUS = 7;
@@ -40,7 +44,7 @@ interface Fighter {
 }
 
 interface Segment {
-  mesh: THREE.Mesh;
+  mesh: THREE.Mesh<THREE.BufferGeometry, SurfaceMaterial>;
   /** Seconds until it falls; shakes for the last one. */
   fallIn: number;
   gone: boolean;
@@ -48,6 +52,200 @@ interface Segment {
 }
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+const MARBLE = 0xe9dccb;
+const MARBLE_DARK = 0xc7ae9c;
+const GOLD = 0xf0b53e;
+const gold = { metalness: 0.75, roughness: 0.24, glow: 0.06 } as const;
+
+/** Arc-shaped paving slab between two radii; angles run from +Z toward +X. Top at y = 0. */
+function slab(r0: number, r1: number, a0: number, a1: number, h: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  const b = 0.035;
+  const n = 10;
+  const p = (r: number, a: number) => new THREE.Vector2(Math.sin(a) * r, -Math.cos(a) * r);
+  const pts: THREE.Vector2[] = [];
+  for (let i = 0; i <= n; i++) pts.push(p(r1 - b, a0 + b / r1 + ((a1 - a0 - (2 * b) / r1) * i) / n));
+  for (let i = n; i >= 0; i--) pts.push(p(r0 + b, a0 + b / r0 + ((a1 - a0 - (2 * b) / r0) * i) / n));
+  shape.setFromPoints(pts);
+  return new THREE.ExtrudeGeometry(shape, { depth: h - b * 2, bevelEnabled: true, bevelSize: b, bevelThickness: b, bevelSegments: 2 }).rotateX(-Math.PI / 2).translate(0, -h + b, 0);
+}
+
+/** One crumbling wedge of the outer ring, built around angle 0..1/12 turn. */
+function wedge(kind: number): THREE.BufferGeometry {
+  return cachedModel(`ss-wedge:${kind}`, () => {
+    const m = new Model();
+    const w = TAU / SEGMENTS;
+    const g = 0.007;
+    const [a, b] = kind ? [0xb5564c, 0xd98c62] : [MARBLE, 0xd9c3ae];
+    m.add(slab(CORE + 0.03, 5.45, g, w * 0.5 - g / 2, 0.55), a, { finish: 'stone' });
+    m.add(slab(CORE + 0.03, 5.45, w * 0.5 + g / 2, w - g, 0.55), b, { finish: 'stone' });
+    m.add(slab(5.47, 6.5, g, w * 0.32, 0.55), b, { finish: 'stone' });
+    m.add(slab(5.47, 6.5, w * 0.32 + g, w - g, 0.55), a, { finish: 'stone' });
+    m.add(slab(6.53, 6.68, g, w - g, 0.5), GOLD, gold);
+    m.add(slab(6.7, RADIUS, g, w - g, 0.62), MARBLE_DARK, { finish: 'stone' });
+    // Broken rock clinging underneath.
+    for (let i = 0; i < 5; i++) {
+      const [an, r] = [w * (0.18 + (i % 3) * 0.32), 4.9 + (i % 2) * 1.1];
+      m.add(new THREE.ConeGeometry(0.75 - (i % 3) * 0.14, 1.3 + (i % 3) * 0.4, 6), 0x8a6a78, { at: [Math.sin(an) * r, -1.62, Math.cos(an) * r], rot: [Math.PI, i, 0], finish: 'stone' });
+    }
+    return m;
+  }).geometry;
+}
+
+/** Mosaic floor: every tile is laid one by one in rings, following the picture. */
+function drawMosaic(g: CanvasRenderingContext2D): void {
+  g.fillStyle = '#7d6a66';
+  g.fillRect(-CORE, -CORE, CORE * 2, CORE * 2);
+  const c = new THREE.Color();
+  const pal = { cream: 0xf0e2ca, navy: 0x24366e, blue: 0x345a9c, teal: 0x2c7f8c, gold: 0xe0a238, red: 0xb03a38, rose: 0xd8806a };
+  const step = 0.135;
+  for (let k = 0; k * step < CORE + step; k++) {
+    const r = (k + 0.5) * step;
+    const n = Math.max(5, Math.round((r * TAU) / 0.155));
+    for (let i = 0; i < n; i++) {
+      const a = ((i + (k % 2) * 0.5) / n) * TAU;
+      const f = ((a / TAU) * 16) % 1;
+      const wave = Math.abs(f - 0.5) * 2;
+      const long = Math.floor((a / TAU) * 16) % 2 === 0;
+      const ray = 1.0 + (long ? 1.65 : 0.95) * (1 - wave) ** 0.85;
+      let col: number;
+      if (r < 0.36) col = pal.red;
+      else if (r < 0.86) col = pal.gold;
+      else if (r < 0.99) col = pal.navy;
+      else if (r < ray) col = long ? pal.cream : pal.rose;
+      else if (r < 2.7) col = noise2(Math.cos(a) * r * 1.6 + 9, Math.sin(a) * r * 1.6) > 0.55 ? pal.blue : pal.navy;
+      else if (r < 2.84) col = pal.gold;
+      else if (r < 3.4) col = Math.sin(a * 20) * Math.sin(((r - 2.84) / 0.56) * TAU) > 0 ? pal.teal : pal.cream;
+      else if (r < 3.52) col = pal.gold;
+      else col = Math.floor((a / TAU) * 48) % 4 === 0 && r > 3.68 && r < 3.95 ? pal.red : pal.cream;
+      const v = 0.86 + 0.26 * noise2(k * 7.31, i * 3.17);
+      c.setHex(col).multiplyScalar(v);
+      g.fillStyle = `#${c.getHexString()}`;
+      g.save();
+      g.rotate(a + (noise2(i * 5.1, k * 2.3) - 0.5) * 0.02);
+      g.beginPath();
+      const w = (r * TAU) / n;
+      g.roundRect(r - step / 2 + 0.01, -w / 2 + 0.01, step - 0.02, w - 0.02, 0.025);
+      g.fill();
+      g.restore();
+    }
+  }
+}
+
+/** The hanging crag under the part that never falls. */
+function heart(): THREE.Mesh {
+  return cachedModel('ss-heart', () => {
+    const m = new Model();
+    m.add(slab(CORE - 0.02, CORE + 0.03, 0, TAU, 0.6), GOLD, gold);
+    const crag: Sdf = ripple(
+      (x, y, z) => {
+        const k = THREE.MathUtils.clamp((-0.2 - y) / 7, 0, 1);
+        const a = Math.atan2(z, x);
+        const step = Math.round(k * 6) / 6;
+        const r = CORE * (1 - (k * 0.5 + step * 0.5) ** 1.3) * (1 + Math.sin(a * 5 + step * 8) * 0.07 + Math.sin(a * 11) * 0.03);
+        return Math.max((Math.hypot(x, z) - r) * 0.6, y + 0.12, -7.2 - y);
+      },
+      (x, y, z) => (noise2(x * 2 + y, z * 2 - y) - 0.5) * 0.2,
+    );
+    const low = new THREE.Color(0x6a4f7a);
+    m.sculpt(crag, 0xb98a72, { cell: 0.17, min: [-4.7, -7.3, -4.7], max: [4.7, 0, 4.7], finish: 'stone', paint: (c, _x, y) => void c.lerp(low, smooth(-y, 1, 6)) });
+    return m;
+  });
+}
+
+/** Fluted column standing on its own drifting rock. `broken` ones are snapped off. */
+function column(broken: number): THREE.Mesh {
+  return cachedModel(`ss-column:${broken}`, () => {
+    const m = new Model();
+    const h = 4.6 * broken;
+    const chunk: Sdf = ripple(blend(0.3, block([0, -0.75, 0], [1.05, 0.55, 1.05], 0.3), block([0.1, -1.6, 0], [0.65, 0.8, 0.6], 0.3)), (x, y, z) => (noise2(x * 3 + y * 2, z * 3) - 0.5) * 0.3);
+    const moss = new THREE.Color(0x6fa04c);
+    m.sculpt(chunk, 0xa07a78, { cell: 0.13, min: [-1.35, -2.7, -1.35], max: [1.35, 0.05, 1.35], finish: 'stone', paint: (c, x, y, z) => void c.lerp(moss, smooth(y + noise2(x * 3, z * 3) * 0.3, -0.3, -0.05)) });
+    m.add(bevelBox(1.5, 0.28, 1.5, 0.06), MARBLE_DARK, { at: [0, -0.05, 0], finish: 'stone' });
+    m.add(bevelCylinder(0.62, 0.7, 0.24, 40, 0.08), MARBLE, { at: [0, 0.2, 0], finish: 'stone' });
+    const shaft = new THREE.CylinderGeometry(0.45, 0.54, h, 72, 14);
+    const pos = shaft.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) {
+      const [x, y, z] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+      const a = Math.atan2(z, x);
+      const k = 1 - 0.09 * Math.abs(Math.sin(a * 9)) ** 0.6;
+      const snap = broken < 1 && y > h / 2 - 0.01 ? Math.sin(a * 2 + 1) * 0.3 + Math.sin(a * 5) * 0.1 : 0;
+      pos.setXYZ(i, x * k, y + snap, z * k);
+    }
+    shaft.computeVertexNormals();
+    m.add(shaft, MARBLE, { at: [0, 0.3 + h / 2, 0], finish: 'stone' });
+    if (broken >= 1) {
+      m.add(new THREE.TorusGeometry(0.47, 0.09, 12, 40).rotateX(Math.PI / 2), GOLD, { at: [0, h + 0.28, 0], ...gold });
+      m.add(bevelCylinder(0.78, 0.5, 0.36, 40, 0.06), MARBLE, { at: [0, h + 0.5, 0], finish: 'stone' });
+      m.add(bevelBox(1.6, 0.28, 1.6, 0.06), MARBLE_DARK, { at: [0, h + 0.8, 0], finish: 'stone' });
+      // Fire bowl on top.
+      m.add(bevelCylinder(0.62, 0.28, 0.42, 36, 0.06), 0x8a5a34, { at: [0, h + 1.14, 0], finish: 'metal', roughness: 0.35 });
+      const tip = new THREE.Color(0xe02a08);
+      for (let i = 0; i < 8; i++) {
+        const [r, fh] = [i ? 0.26 : 0, i ? 0.55 + (i % 3) * 0.16 : 1.05];
+        m.add(new THREE.ConeGeometry(i ? 0.15 : 0.27, fh, 12, 5), 0xffa21c, { at: [Math.cos(i * 0.9) * r, h + 1.3 + fh / 2, Math.sin(i * 0.9) * r], rot: [Math.sin(i * 0.9) * 0.25, 0, -Math.cos(i * 0.9) * 0.25], glow: 0.55, paint: (c, _x, y) => void c.lerp(tip, smooth(y, -fh * 0.4, fh * 0.4)) });
+      }
+    }
+    return m;
+  });
+}
+
+/** Long tournament banner on a gilt pole, cloth rippling along its length. */
+function banner(color: number): THREE.Mesh {
+  return cachedModel(`ss-banner:${color}`, () => {
+    const m = new Model();
+    m.add(new THREE.CylinderGeometry(0.06, 0.08, 5, 16), 0x6b4530, { at: [0, 1.6, 0], finish: 'wood' });
+    m.add(new THREE.SphereGeometry(0.14, 20, 12), GOLD, { at: [0, 4.18, 0], ...gold });
+    m.add(new THREE.CapsuleGeometry(0.045, 1.3, 4, 12).rotateZ(Math.PI / 2), GOLD, { at: [0, 3.8, 0.08], ...gold });
+    const cloth = new THREE.BoxGeometry(1.15, 2.9, 0.03, 20, 36, 1).translate(0, -1.45, 0);
+    const pos = cloth.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) {
+      const [x, y] = [pos.getX(i), pos.getY(i)];
+      pos.setZ(i, pos.getZ(i) + Math.sin(x * 5 + y * 2) * 0.05 * smooth(-y, 0, 1) + Math.sin(y * 3.2) * 0.07 * smooth(-y, 0, 2));
+      // Swallowtail hem.
+      if (y < -2.3) pos.setY(i, y + (0.55 - Math.abs(x)) * 0.9 * smooth(-y, 2.3, 2.9));
+    }
+    cloth.computeVertexNormals();
+    const trim = new THREE.Color(0xf6d27a);
+    const pale = new THREE.Color(0xfff2dc);
+    m.add(cloth, color, {
+      at: [0, 3.78, 0.1], finish: 'fabric',
+      paint: (c, x, y) => {
+        if (Math.abs(x) > 0.48) c.copy(trim);
+        // Emblem: crossed blades in a ring.
+        const [ex, ey] = [x, y + 1.05];
+        const r = Math.hypot(ex, ey);
+        if ((r > 0.3 && r < 0.38) || (r < 0.3 && Math.abs(Math.abs(ex) - Math.abs(ey)) < 0.075)) c.copy(pale);
+      },
+    });
+    return m;
+  });
+}
+
+/** Padded training sword pointing along +Z from the grip at the origin. */
+function foamSword(color: number): THREE.Mesh {
+  return cachedModel(`ss-sword:${color}`, () => {
+    const m = new Model();
+    const blade: Sdf = (x, y, z) => {
+      const k = THREE.MathUtils.clamp((z - 1.0) / 0.32, 0, 1);
+      const [hx, hy] = [0.15 * (1 - k * k * 0.75), 0.075 * (1 - k * 0.4)];
+      const e = Math.sqrt((x / hx) ** 2 + (y / hy) ** 2);
+      const d = (e - 1) * hy * 0.8;
+      return Math.max(d, 0.2 - z, z - 1.32) - 0.02;
+    };
+    const pale = new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.75);
+    m.sculpt(blade, color, { cell: 0.032, min: [-0.2, -0.12, 0.16], max: [0.2, 0.12, 1.36], roughness: 0.7, paint: (c, x, _y, z) => void (Math.abs(x) < 0.035 && z < 1.05 && c.copy(pale)) });
+    for (const z of [0.42, 0.78]) m.add(new THREE.TorusGeometry(0.1, 0.02, 8, 28), 0xfff0d8, { at: [0, 0, z], scale: [1.72, 0.98, 1], finish: 'fabric' });
+    m.add(new THREE.CapsuleGeometry(0.055, 0.36, 6, 16).rotateZ(Math.PI / 2), GOLD, { at: [0, 0, 0.17], ...gold });
+    for (const x of [-0.24, 0.24]) m.add(new THREE.SphereGeometry(0.075, 18, 12), GOLD, { at: [x, 0, 0.17], ...gold });
+    for (let i = 0; i < 6; i++) m.add(new THREE.TorusGeometry(0.04, 0.021, 8, 18), i % 2 ? 0x4a2c30 : 0x6b4038, { at: [0, 0, 0.1 - i * 0.04], finish: 'fabric' });
+    m.add(new THREE.SphereGeometry(0.07, 18, 12), color, { at: [0, 0, -0.17], roughness: 0.15 });
+    return m;
+  });
+}
+
+const DOWN = new THREE.Vector3(0, -1, 0);
 
 /**
  * Foam-sword brawl on a round platform. A slashes in front of you, B is a
@@ -60,18 +258,12 @@ class SwordSpin extends Minigame {
   private segments: Segment[] = [];
   private clock = 0;
   private board!: HTMLDivElement;
+  private drifters: { obj: THREE.Object3D; y: number; phase: number }[] = [];
+  private cloudSea!: THREE.InstancedMesh;
+  private motes!: Motes;
 
   protected setup(): void {
-    arenaBasics(this.scene, [0xffc9a8, 0xfff2d8], 0x7cc8ec, -14);
-    const core = toonMesh(new THREE.CylinderGeometry(CORE, CORE, 0.6, 48), Palette.butter, { outline: 0.06 });
-    core.position.y = -0.3;
-    const crest = new THREE.Mesh(new THREE.RingGeometry(1.2, 1.5, 6), new THREE.MeshBasicMaterial({ color: Palette.peach }));
-    crest.rotation.x = -Math.PI / 2;
-    crest.position.y = 0.01;
-    const base = toonMesh(new THREE.ConeGeometry(CORE, 7, 48), 0xc9a27a, { outline: 0.06 });
-    base.rotation.x = Math.PI;
-    base.position.y = -4.1;
-    this.scene.add(core, crest, base);
+    this.buildSky();
 
     // The outer ring, in wedges that fall away one by one (order is seeded).
     const order = Array.from({ length: SEGMENTS }, (_, i) => i);
@@ -80,38 +272,17 @@ class SwordSpin extends Minigame {
       [order[i], order[j]] = [order[j], order[i]];
     }
     for (let i = 0; i < SEGMENTS; i++) {
-      const geo = new THREE.CylinderGeometry(RADIUS, RADIUS, 0.6, 8, 1, false, (i / SEGMENTS) * TAU, TAU / SEGMENTS - 0.02);
-      const mesh = toonMesh(geo, i % 2 ? Palette.rose : Palette.cream, { outline: false });
-      mesh.position.y = -0.31;
+      const mesh = modelMesh(wedge(i % 2)) as Segment['mesh'];
+      mesh.rotation.y = (i / SEGMENTS) * TAU;
       this.scene.add(mesh);
       this.segments.push({ mesh, fallIn: CRUMBLE_FROM + order.indexOf(i) * CRUMBLE_EVERY, gone: false, drop: 0 });
     }
-    // Pennant poles around the edge, for show.
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * TAU + 0.26;
-      const pole = toonMesh(new THREE.CylinderGeometry(0.06, 0.06, 3, 8), Palette.cream, { outline: 0.02 });
-      pole.position.set(Math.cos(a) * (RADIUS + 1.6), 0, Math.sin(a) * (RADIUS + 1.6));
-      const flag = toonMesh(new THREE.ConeGeometry(0.35, 0.9, 3), [Palette.coral, Palette.violet, Palette.green][i % 3], { outline: 0.02 });
-      flag.rotation.z = -Math.PI / 2;
-      flag.position.set(0.45, 1.2, 0);
-      pole.add(flag);
-      this.scene.add(pole);
-    }
-
     ring(this.players, 4.6);
     for (const p of this.players) {
-      // Foam sword: a fat squishy blade in the player's color on a pivot at the shoulder.
+      // The pivot aims the blade; animate() keeps it in the character's fist.
       const pivot = new THREE.Group();
       pivot.position.set(0.32, 0.75, 0.05);
-      const blade = toonMesh(new THREE.CapsuleGeometry(0.11, 0.95, 4, 10), p.character.def.colors.accent, { outline: 0.025 });
-      blade.rotation.x = Math.PI / 2;
-      blade.position.z = 0.78;
-      const guard = toonMesh(new THREE.BoxGeometry(0.36, 0.08, 0.08), Palette.cream, { outline: 0.02 });
-      guard.position.z = 0.22;
-      const grip = toonMesh(new THREE.CylinderGeometry(0.05, 0.05, 0.22, 8), Palette.ink, { outline: false });
-      grip.rotation.x = Math.PI / 2;
-      grip.position.z = 0.1;
-      pivot.add(blade, guard, grip);
+      pivot.add(foamSword(p.character.def.colors.accent));
       p.character.add(pivot);
       this.fighters.set(p, {
         vel: new THREE.Vector3(),
@@ -130,6 +301,79 @@ class SwordSpin extends Minigame {
     this.camera.lookAt(0, 0, 0.4);
     this.board = scorePanel(this.overlay);
     this.renderScore();
+  }
+
+  /** Ruined arena adrift above a sea of clouds at sunset. */
+  private buildSky(): void {
+    const s = this.scene;
+    stage(s, { sky: [0x4a55b8, 0xffa98a], clouds: 0.6, sun: 0xffc896, power: 3.4, from: [9, 11, 6], fill: [0xb8c0ff, 0xb0688a, 0.7], extent: 15, fog: [0xd896a0, 32, 120] });
+    s.add(painted('ss-mosaic', new THREE.CircleGeometry(CORE, 96), [CORE * 2, CORE * 2], drawMosaic, { roughness: 0.4 }), heart());
+
+    // Columns stand round the back and sides on rocks of their own; braziers burn on the whole ones.
+    const colors = [0xc23a44, 0x3b55b0, 0x2f8f78, 0xd8902c];
+    for (let i = 0; i < 9; i++) {
+      const a = Math.PI + (i / 8) * Math.PI;
+      const whole = i % 2 === 0;
+      const c = column(whole ? 1 : i % 4 === 1 ? 0.45 : 0.62);
+      const r = 9.6 + (i % 2) * 1.1;
+      c.position.set(Math.cos(a) * r * 1.1, whole ? -1.7 : -1.1, Math.sin(a) * r * 0.92 + 1.2);
+      c.rotation.y = i;
+      s.add(c);
+      this.drifters.push({ obj: c, y: c.position.y, phase: i * 1.7 });
+      if (whole && i > 0 && i < 8) lamp(s, 0xff8a3a, 16, 9, [c.position.x, c.position.y + 6.4, c.position.z + 0.4]);
+      if (!whole) {
+        const b = banner(colors[(i >> 1) % 4]);
+        b.position.set(1.25, 0, 0.75);
+        const g = new THREE.Group();
+        g.position.copy(c.position).add(new THREE.Vector3(0, -0.1, 0));
+        g.add(b);
+        s.add(g);
+        this.drifters.push({ obj: g, y: g.position.y, phase: i * 1.7 });
+      }
+    }
+    // Two banner rocks frame the front.
+    for (const side of [-1, 1]) {
+      const g = new THREE.Group();
+      const crag = rock(side + 4, 0xa07a78, 0x6fa04c);
+      crag.scale.setScalar(1.5);
+      const b = banner(colors[side < 0 ? 0 : 1]);
+      b.position.set(0, 1.4, 0);
+      const tuft = copies(grassTuft(0x5d8f40, 0xc6d860), [0, 1, 2, 3, 4].map((k) => ({ x: Math.cos(k * 1.3) * 0.8, z: Math.sin(k * 1.3) * 0.7, y: 0.9, s: 1.2, ry: k })), false);
+      g.add(crag, b, tuft);
+      g.position.set(side * 10, -1.6, 4.6);
+      s.add(g);
+      this.drifters.push({ obj: g, y: -1.6, phase: side });
+    }
+    // Loose rubble floating by.
+    const junk = Array.from({ length: 26 }, (_, i) => {
+      const a = i * 2.4;
+      const r = 8.6 + (i % 7) * 1.1;
+      return { x: Math.cos(a) * r * 1.15, z: Math.sin(a) * r, y: -2.4 - (i % 5) * 1.1, s: 0.22 + (i % 4) * 0.16, ry: i };
+    });
+    const rubble = new THREE.Group();
+    rubble.add(copies(rock(2, 0xb08a80, 0x7fa850), junk.slice(0, 14)), copies(rock(3, 0xd9c3ae), junk.slice(14)));
+    s.add(rubble);
+    this.drifters.push({ obj: rubble, y: 0, phase: 0 });
+    // Bigger islands further out.
+    for (const [x, z, y, k] of [[-19, -17, -9, 3], [20, -21, -8, 3.6], [3, -34, -13, 4.5], [-17, 5, -11, 2.2], [18, 3, -12, 2.4]]) {
+      const isle = rock(6, 0xa07a88, 0x7fae4c);
+      isle.position.set(x, y, z);
+      isle.scale.setScalar(k);
+      isle.castShadow = false;
+      const green = copies(bush(2, 0x4f8f48, 0xc8c858), [0, 1, 2, 3, 4].map((i) => ({ x: x + Math.cos(i * 1.4) * k * 0.45, z: z + Math.sin(i * 1.4) * k * 0.4, y: y + k * 0.62, s: k * 0.32, ry: i })), false);
+      s.add(isle, green);
+    }
+    // The cloud sea.
+    const puff = makeCloud().children[0] as THREE.Mesh;
+    const sea = Array.from({ length: 58 }, (_, i) => {
+      const row = Math.floor(i / 9);
+      return { x: ((i % 9) - 4) * 9.5 + (row % 2) * 4.5, z: 12 - row * 8.5, y: -15 - ((i * 7) % 5) * 0.8, s: 4 + ((i * 5) % 4) * 0.8, ry: ((i * 3) % 7) * 0.2 - 0.6 };
+    });
+    this.cloudSea = copies(puff, sea, false);
+    (this.cloudSea.material as SurfaceMaterial).color.setHex(0xd2bbe2);
+    s.add(this.cloudSea);
+    this.motes = new Motes(3, 80, [12, 4, 9], [0, -1, -1], 0xffb870, 0.12, 0.5);
+    s.add(this.motes.points);
   }
 
   private renderScore(): void {
@@ -304,16 +548,20 @@ class SwordSpin extends Minigame {
 
   animate(dt: number): void {
     super.animate(dt);
+    for (const d of this.drifters) d.obj.position.y = d.y + Math.sin(this.t * 0.7 + d.phase) * 0.12;
+    this.cloudSea.position.x = Math.sin(this.t * 0.04) * 4;
+    this.motes.update(this.t);
     for (const s of this.segments) {
       const left = s.fallIn - this.clock;
       if (s.gone) {
         s.drop += dt;
-        s.mesh.position.y = -0.31 - s.drop * s.drop * 12;
+        s.mesh.position.y = -0.01 - s.drop * s.drop * 12;
+        s.mesh.rotation.x = s.drop * 0.25;
         s.mesh.visible = s.drop < 2;
       } else if (left < 1.2 && this.clock > 0) {
         // Shake before it goes so players can get off.
-        s.mesh.position.y = -0.31 + Math.sin(this.t * 60) * 0.05;
-        (s.mesh.material as THREE.MeshStandardMaterial).color.setHex(Math.sin(this.t * 20) > 0 ? Palette.coral : Palette.rose);
+        s.mesh.position.y = -0.01 + Math.sin(this.t * 60) * 0.05;
+        s.mesh.material.color.setHex(Math.sin(this.t * 20) > 0 ? 0xff5a48 : 0xffb8a0);
       }
     }
     for (const [p, f] of this.fighters) {
@@ -330,8 +578,22 @@ class SwordSpin extends Minigame {
         pv.rotation.y += (0.35 - pv.rotation.y) * Math.min(1, dt * 10);
         pv.rotation.z = 0;
       }
+      this.grip(p, pv);
       if (p.alive && f.stun <= 0 && !f.attack && p.character.pose === 'jump') p.character.pose = 'idle';
     }
+  }
+
+  /** Points the sword arm down the blade and puts the hilt in the hand. */
+  private grip(p: MinigamePlayer, pivot: THREE.Group): void {
+    const { armR, elbowR, handR } = p.character.rig;
+    const aim = new THREE.Vector3(0, 0, 1).applyEuler(pivot.rotation);
+    // At the ready the arm stays low while the blade points up.
+    aim.y = Math.min(aim.y, 0) - 0.25;
+    armR.quaternion.setFromUnitVectors(DOWN, aim.normalize());
+    if (elbowR) elbowR.rotation.x = -0.15;
+    if (!handR) return;
+    handR.updateWorldMatrix(true, false);
+    p.character.worldToLocal(handR.getWorldPosition(pivot.position));
   }
 
   timeout(): number[] {

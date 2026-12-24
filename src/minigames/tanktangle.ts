@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { tankTheme } from '../audio/songs/sledTank';
-import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { cachedModel, Model } from '../render/model';
+import { css } from '../render/palette';
+import { bevelBox, bevelCylinder } from '../render/refine';
+import { blend, block, carve, limb, overlap, plane, type Sdf } from '../render/sculpt';
+import { mixedSurface } from '../render/toon';
 import { stick } from './common';
+import { barrel, Bursts, copies, crate, deepen, grassTuft, ground, Motes, noise2, rectDist, rock, smooth, spots, stage } from './setdressing';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const HALF_X = 12;
@@ -43,6 +46,15 @@ interface Tank {
   miss: number;
   /** CPU driver's preferred circling direction. */
   orbit: number;
+  treads: Tread[];
+  lastYaw: number;
+}
+
+interface Tread {
+  links: THREE.InstancedMesh;
+  side: number;
+  /** Distance rolled. */
+  roll: number;
 }
 
 interface Shell {
@@ -51,15 +63,152 @@ interface Shell {
   team: number;
 }
 
-interface Blast {
-  mesh: THREE.Mesh;
-  t: number;
-}
-
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 /** Yaw that points a +Z-facing object along a direction. */
 const yawOf = (x: number, z: number) => Math.atan2(x, z);
 const turnToward = (from: number, to: number, max: number) => from + THREE.MathUtils.clamp(wrap(to - from), -max, max);
+
+const GUNMETAL = 0x59606f;
+const BRASS = 0xe0a63c;
+const HAZARD = 0xf2c230;
+
+/** Tread loop: two half circles joined by straights. Radius, half length, link count. */
+const LOOP_R = 0.27;
+const LOOP_L = 0.86;
+const LINKS = 26;
+const LOOP = LOOP_L * 4 + LOOP_R * Math.PI * 2;
+
+/** Sculpted armor: sloped nose, rounded deck, an open driver's hatch, fenders over the treads. */
+function hullModel(color: number): THREE.Mesh {
+  return cachedModel(`tt-hull:${color}`, () => {
+    const m = new Model();
+    const body: Sdf = carve(
+      0.05,
+      overlap(0.12, block([0, 0.6, 0], [0.68, 0.33, 1.06], 0.14), plane([0, 0.75, 0.66], 1.03), plane([0, -0.6, 0.8], 0.72), plane([0, 0.7, -0.7], 1.06)),
+      limb([0, 0.75, 0.55], [0, 1.3, 0.55], 0.33),
+    );
+    const dark = new THREE.Color(color).multiplyScalar(0.62);
+    const stripe = new THREE.Color(0xfff0d4);
+    m.sculpt(body, color, {
+      cell: 0.045, min: [-0.75, 0.2, -1.15], max: [0.75, 1.0, 1.15], roughness: 0.42,
+      paint: (c, x, y) => {
+        if (y < 0.42) c.lerp(dark, 0.8);
+        if (Math.abs(Math.abs(x) - 0.46) < 0.05 && y > 0.7) c.copy(stripe);
+      },
+    });
+    m.add(new THREE.TorusGeometry(0.34, 0.045, 12, 40).rotateX(Math.PI / 2), GUNMETAL, { at: [0, 0.93, 0.55], finish: 'metal' });
+    for (const s of [-1, 1]) {
+      // Fenders, side skirts and rivets.
+      m.add(bevelBox(0.5, 0.07, 2.36, 0.03), color, { at: [s * 0.92, 0.68, 0], roughness: 0.42 });
+      m.add(bevelBox(0.3, 0.03, 0.62, 0.012, 1), 0xfff0d4, { at: [s * 0.92, 0.715, 0.78], roughness: 0.5 });
+      m.add(bevelBox(0.34, 0.16, 0.7, 0.05), dark.getHex(), { at: [s * 0.92, 0.78, -0.55], roughness: 0.5 });
+      m.add(bevelBox(0.1, 0.05, 0.08, 0.02, 1), BRASS, { at: [s * 0.92, 0.87, -0.55], finish: 'metal' });
+      m.add(bevelBox(0.07, 0.18, 1.8, 0.03), dark.getHex(), { at: [s * 1.14, 0.6, 0], roughness: 0.5 });
+      for (let i = 0; i < 6; i++) m.add(new THREE.SphereGeometry(0.03, 10, 7), BRASS, { at: [s * 1.18, 0.6, -0.75 + i * 0.3], finish: 'metal' });
+      // Headlamps with brass rims.
+      m.add(bevelCylinder(0.13, 0.1, 0.16, 28, 0.03).rotateX(Math.PI / 2), BRASS, { at: [s * 0.5, 0.7, 1.05], finish: 'metal', roughness: 0.25 });
+      m.add(new THREE.SphereGeometry(0.1, 20, 12), 0xfff3c0, { at: [s * 0.5, 0.7, 1.12], scale: [1, 1, 0.45], glow: 1.5 });
+      // Twin exhausts at the back.
+      m.add(new THREE.CapsuleGeometry(0.075, 0.5, 6, 18), GUNMETAL, { at: [s * 0.42, 1.0, -0.98], rot: [-0.25, 0, 0], finish: 'metal' });
+      m.add(new THREE.TorusGeometry(0.075, 0.02, 8, 24).rotateX(Math.PI / 2), BRASS, { at: [s * 0.42, 1.28, -1.05], finish: 'metal' });
+      // Road wheels.
+      for (let i = 0; i < 4; i++) {
+        const r = i === 0 || i === 3 ? 0.2 : 0.17;
+        m.add(bevelCylinder(r, r, 0.36, 28, 0.03).rotateZ(Math.PI / 2), 0x3a3f4c, { at: [s * 0.92, 0.28, -0.8 + i * 0.533], roughness: 0.6 });
+        m.add(bevelCylinder(r * 0.55, r * 0.6, 0.42, 24, 0.03).rotateZ(Math.PI / 2), color, { at: [s * 0.92, 0.28, -0.8 + i * 0.533], roughness: 0.4 });
+        m.add(new THREE.SphereGeometry(0.04, 12, 8), BRASS, { at: [s * 1.14, 0.28, -0.8 + i * 0.533], finish: 'metal' });
+      }
+    }
+    // Engine grille, tow hook, stowed bedroll and jerrycan.
+    for (let i = 0; i < 5; i++) m.add(bevelBox(0.62, 0.035, 0.05, 0.012, 1), 0x2f333f, { at: [0, 0.95, -0.98 + i * 0.09], finish: 'metal' });
+    m.add(new THREE.CapsuleGeometry(0.11, 0.7, 6, 18).rotateZ(Math.PI / 2), 0xc9a46a, { at: [0, 0.68, -1.2], finish: 'fabric' });
+    for (const x of [-0.22, 0.22]) m.add(new THREE.TorusGeometry(0.115, 0.018, 8, 24).rotateY(Math.PI / 2), 0x5a3a28, { at: [x, 0.68, -1.2] });
+    m.add(new THREE.TorusGeometry(0.09, 0.03, 10, 24), GUNMETAL, { at: [0, 0.42, 1.06], finish: 'metal' });
+    return m;
+  });
+}
+
+function turretModel(color: number): THREE.Mesh {
+  return cachedModel(`tt-turret:${color}`, () => {
+    const m = new Model();
+    m.add(bevelCylinder(0.62, 0.68, 0.12, 48, 0.03), GUNMETAL, { at: [0, 0.03, 0], finish: 'metal' });
+    // A low dome with a cheek block for the gun, and a well the gunner stands in.
+    const dome: Sdf = carve(0.05, overlap(0.06, blend(0.16, (x, y, z) => (Math.sqrt((x / 0.62) ** 2 + ((y - 0.05) / 0.42) ** 2 + (z / 0.62) ** 2) - 1) * 0.42, block([0, 0.24, 0.5], [0.26, 0.17, 0.24], 0.08)), (_x, y) => 0.06 - y), limb([0, 0.25, -0.25], [0, 0.9, -0.25], 0.3));
+    m.sculpt(dome, color, { cell: 0.04, min: [-0.7, 0.02, -0.7], max: [0.7, 0.5, 0.82], roughness: 0.42 });
+    m.add(new THREE.TorusGeometry(0.31, 0.04, 12, 40).rotateX(Math.PI / 2), GUNMETAL, { at: [0, 0.42, -0.25], rot: [0.12, 0, 0], finish: 'metal' });
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + 0.3;
+      m.add(new THREE.SphereGeometry(0.028, 10, 7), BRASS, { at: [Math.cos(a) * 0.62, 0.13, Math.sin(a) * 0.62], finish: 'metal' });
+    }
+    // Stepped barrel with a flared brass muzzle.
+    const pts = [[0, 0], [0.17, 0], [0.18, 0.12], [0.13, 0.16], [0.12, 0.62], [0.15, 0.65], [0.15, 0.74], [0.115, 0.78], [0.11, 1.02], [0.15, 1.05], [0.19, 1.2], [0.18, 1.26], [0.12, 1.26], [0.1, 1.1], [0, 1.1]].map(([x, y]) => new THREE.Vector2(x, y));
+    m.add(new THREE.LatheGeometry(pts, 36).rotateX(Math.PI / 2), 0x4b5262, { at: [0, 0.25, 0.44], finish: 'metal', paint: (c, _x, _y, z) => void ((z > 1.03 || (z > 0.63 && z < 0.76)) && c.setHex(BRASS)) });
+    // Pennant whip.
+    m.add(new THREE.CylinderGeometry(0.012, 0.018, 1, 8), 0x2f333f, { at: [-0.45, 0.65, -0.38], rot: [-0.15, 0, 0.1] });
+    const flag = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(-0.42, 0.13), new THREE.Vector2(0, 0.26)]);
+    m.add(new THREE.ExtrudeGeometry(flag, { depth: 0.015, bevelEnabled: false }), 0xfff0d4, { at: [-0.5, 0.88, -0.45], finish: 'fabric' });
+    return m;
+  });
+}
+
+const linkModel = () =>
+  cachedModel('tt-link', () => {
+    const m = new Model();
+    m.add(bevelBox(0.42, 0.06, 0.17, 0.02, 1), 0x2f333d, { roughness: 0.7 });
+    m.add(bevelBox(0.38, 0.05, 0.05, 0.015, 1), 0x4a505e, { at: [0, 0.045, 0], finish: 'metal', roughness: 0.5 });
+    return m;
+  });
+
+/** Iron-banded shot with a glowing core seam. */
+const shellModel = () =>
+  cachedModel('tt-shell', () => {
+    const m = new Model();
+    m.add(new THREE.SphereGeometry(0.22, 28, 18), 0x3a3f4d, { finish: 'metal', roughness: 0.3 });
+    m.add(new THREE.TorusGeometry(0.215, 0.035, 10, 36), 0xff8a2a, { glow: 1.6 });
+    m.add(new THREE.TorusGeometry(0.215, 0.03, 10, 36).rotateY(Math.PI / 2), BRASS, { finish: 'metal' });
+    return m;
+  });
+
+/** Ribbed desert cactus with arms and blossoms. */
+function cactus(seed: number): THREE.Mesh {
+  return cachedModel(`tt-cactus:${seed}`, () => {
+    const m = new Model();
+    const arm = (pts: [number, number, number][], r: number) => {
+      const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)));
+      const geo = new THREE.TubeGeometry(curve, 14, r, 32);
+      const pos = geo.getAttribute('position');
+      const nor = geo.getAttribute('normal');
+      const uv = geo.getAttribute('uv');
+      for (let i = 0; i < pos.count; i++) {
+        const k = -Math.abs(Math.sin(uv.getY(i) * Math.PI * 8)) * r * 0.2;
+        pos.setXYZ(i, pos.getX(i) + nor.getX(i) * k, pos.getY(i) + nor.getY(i) * k, pos.getZ(i) + nor.getZ(i) * k);
+      }
+      geo.computeVertexNormals();
+      m.add(geo, 0x4f9150, { roughness: 0.7 });
+      const end = pts[pts.length - 1];
+      m.add(new THREE.SphereGeometry(r * 0.94, 24, 14), 0x62a65a, { at: end, scale: [1, 0.8, 1], roughness: 0.7 });
+      m.add(new THREE.IcosahedronGeometry(r * 0.35, 1), 0xf0567a, { at: [end[0], end[1] + r * 0.8, end[2]] });
+    };
+    arm([[0, -0.2, 0], [0.02, 1, 0], [0, 2.1, 0]], 0.3);
+    arm([[0.1, 0.9, 0], [0.62, 0.95, 0], [0.72, 1.25, 0], [0.72, 1.75, 0]], 0.18);
+    if (seed) arm([[-0.1, 0.65, 0], [-0.55, 0.7, 0.05], [-0.65, 0.95, 0.05], [-0.65, 1.3, 0.05]], 0.16);
+    return m;
+  });
+}
+
+/** Canvas field tent. */
+function tent(color: number): THREE.Mesh {
+  return cachedModel(`tt-tent:${color}`, () => {
+    const m = new Model();
+    const sheet = new THREE.Shape([new THREE.Vector2(-1.5, 0), new THREE.Vector2(0, 1.9), new THREE.Vector2(1.5, 0), new THREE.Vector2(1.3, 0), new THREE.Vector2(0, 1.68), new THREE.Vector2(-1.3, 0)]);
+    const pale = new THREE.Color(0xf2e2c0);
+    m.add(new THREE.ExtrudeGeometry(sheet, { depth: 2.6, bevelEnabled: false, steps: 24 }), color, { at: [0, 0, -1.3], finish: 'fabric', paint: (c, _x, _y, z) => void (Math.floor(z / 0.44) % 2 && c.copy(pale)) });
+    m.add(new THREE.CapsuleGeometry(0.06, 3, 4, 14).rotateX(Math.PI / 2), 0x7a5030, { at: [0, 1.92, 0], finish: 'wood', grain: 'z' });
+    for (const z of [-1.35, 1.35]) m.add(new THREE.CylinderGeometry(0.05, 0.05, 1.95, 12), 0x7a5030, { at: [0, 0.95, z], finish: 'wood' });
+    m.add(bevelBox(1.1, 0.25, 1.9, 0.1), 0x55708a, { at: [0, 0.15, 0], finish: 'fabric' });
+    return m;
+  });
+}
 
 /**
  * 2 vs 2 tank duel. Each team shares one tank: one player drives, the other
@@ -69,40 +218,13 @@ class TankTangle extends Minigame {
   readonly timeLimit = 50;
   private tanks: Tank[] = [];
   private shells: Shell[] = [];
-  private blasts: Blast[] = [];
+  private bursts = new Bursts(this.scene);
+  private motes!: Motes;
   private board!: HTMLDivElement;
   private teamColors: number[] = [];
 
   protected setup(): void {
-    arenaBasics(this.scene, [0xb8e2ff, 0xfff0d8], 0x9fd8a0, -2);
-    const floor = toonMesh(new THREE.BoxGeometry(HALF_X * 2, 0.4, HALF_Z * 2), 0xe6d2a0, { outline: 0.05 });
-    floor.position.y = -0.2;
-    this.scene.add(floor);
-    for (let i = 0; i < 9; i++) {
-      const patch = new THREE.Mesh(new THREE.CircleGeometry(0.6 + (i % 3) * 0.4, 12), new THREE.MeshBasicMaterial({ color: 0xd6be88 }));
-      patch.rotation.x = -Math.PI / 2;
-      patch.position.set(Math.sin(i * 2.4) * 9, 0.01, Math.cos(i * 1.7) * 6);
-      this.scene.add(patch);
-    }
-    // Low walls all round.
-    for (const [w, d, x, z] of [
-      [HALF_X * 2 + 1, 0.5, 0, -HALF_Z - 0.25],
-      [HALF_X * 2 + 1, 0.5, 0, HALF_Z + 0.25],
-      [0.5, HALF_Z * 2, -HALF_X - 0.25, 0],
-      [0.5, HALF_Z * 2, HALF_X + 0.25, 0],
-    ]) {
-      const wall = toonMesh(new THREE.BoxGeometry(w, 0.8, d), 0xb89a6a, { outline: 0.03 });
-      wall.position.set(x, 0.4, z);
-      this.scene.add(wall);
-    }
-    for (const [x, z, h] of CRATES) {
-      const crate = toonMesh(new THREE.BoxGeometry(h * 2, h * 1.6, h * 2), 0xd9a066, { outline: 0.04 });
-      crate.position.set(x, h * 0.8, z);
-      const band = toonMesh(new THREE.BoxGeometry(h * 2.04, h * 0.25, h * 2.04), 0x9a6a40, { outline: false });
-      band.position.y = h * 0.3;
-      crate.add(band);
-      this.scene.add(crate);
-    }
+    this.buildCanyon();
 
     this.teamColors = [0, 1].map((t) => this.players.find((p) => p.team === t)!.character.def.colors.accent);
     for (const team of [0, 1]) {
@@ -118,32 +240,109 @@ class TankTangle extends Minigame {
     this.renderScore();
   }
 
-  private buildTank(team: number, driver: MinigamePlayer, gunner: MinigamePlayer): Tank {
-    const color = this.teamColors[team];
-    const hull = new THREE.Group();
-    const body = toonMesh(new THREE.BoxGeometry(1.5, 0.55, 2), color, { outline: 0.04 });
-    body.position.y = 0.55;
-    const deck = toonMesh(new THREE.BoxGeometry(1.3, 0.12, 1.7), Palette.cream, { outline: false });
-    deck.position.y = 0.88;
-    hull.add(body, deck);
+  /** A proving ground on the floor of a red rock canyon. */
+  private buildCanyon(): void {
+    const s = this.scene;
+    stage(s, { sky: [0x3f9ad8, 0xffdca8], sun: 0xffe6c0, power: 3.3, from: [-7, 13, 7], fill: [0xc8e0ff, 0xc07a4a, 0.55], extent: 17, fog: [0xe8b080, 45, 130] });
+    const out = (x: number, z: number) => rectDist(x, z, HALF_X + 0.6, HALF_Z + 0.6, 0.5);
+    const height = (x: number, z: number) => {
+      const d = out(x, z);
+      if (d < 0) return 0;
+      // Terraced cliffs on three sides; the camera side stays low.
+      const open = 1 - smooth(z, 3, 9);
+      const wander = noise2(x * 0.22 + 4, z * 0.22) * 3.4;
+      const up = smooth(d + wander, 3.6, 10) * 6.5 * open;
+      const terrace = Math.floor(up / 1.3) * 1.3 + smooth(up % 1.3, 0.9, 1.3) * 1.3;
+      return terrace + noise2(x * 0.8, z * 0.8) * 0.35 * smooth(d, 0, 1.5) - 0.02;
+    };
+    const bands = [0xc8623a, 0xe08a52, 0xb04a34, 0xeaa868, 0xd0704a].map((c) => new THREE.Color(c));
+    const sand = new THREE.Color(0xe0a868);
+    s.add(ground({
+      size: [64, 44], at: [0, -6], cell: 0.24, height, color: 0xd99a5c, finish: 'stone',
+      paint: (c, x, y, z) => {
+        const wob = y + noise2(x * 0.7, z * 0.7) * 0.4;
+        c.lerp(sand, noise2(x * 0.9, z * 0.9) * 0.6);
+        if (y > 0.5) c.lerp(bands[Math.floor(Math.max(0, wob) / 0.42) % 5], 0.85);
+      },
+    }));
+    // The arena floor: hard-packed sand with old tread marks.
+    const rut = new THREE.Color(0xa8713f);
+    const pale = new THREE.Color(0xecd2a4);
+    const track = (x: number, z: number, cx: number, cz: number, rx: number, rz: number) => {
+      const r = Math.hypot((x - cx) / rx, (z - cz) / rz);
+      const off = Math.abs(Math.abs((r - 1) * Math.min(rx, rz)) - 0.75);
+      return off < 0.2 && Math.sin(Math.atan2(z - cz, x - cx) * Math.max(rx, rz) * 14) > -0.35;
+    };
+    s.add(ground({
+      size: [HALF_X * 2 + 0.6, HALF_Z * 2 + 0.6], cell: 0.085, color: 0xd9b27e,
+      height: (x, z) => 0.035 + (track(x, z, 0, 0, 8.6, 5.6) || track(x, z, -3, 0.5, 5, 3) ? -0.02 : 0),
+      paint: (c, x, _y, z) => {
+        c.lerp(pale, smooth(noise2(x * 0.45, z * 0.45), 0.35, 0.85) * 0.6);
+        if (track(x, z, 0, 0, 8.6, 5.6) || track(x, z, -3, 0.5, 5, 3)) c.lerp(rut, 0.5);
+        c.lerp(rut, smooth(rectDist(x, z, HALF_X, HALF_Z), -1.4, 0) * 0.4);
+      },
+    }));
+
+    // Ramparts of squared stone with sandbag nests at the corners.
+    const wall = new Model();
+    const brick = (x: number, z: number, w: number, d: number, i: number) => {
+      const h = 0.72 + ((i * 5) % 4) * 0.05;
+      wall.add(bevelBox(w - 0.03, h, d, 0.07, 2), [0xb8683f, 0xc87c4c, 0xa85a38][i % 3], { at: [x, h / 2, z], finish: 'stone' });
+      if (i % 4 === 0) wall.add(bevelBox(w * 0.8, 0.12, d * 0.8, 0.05, 1), 0xe0a068, { at: [x, h + 0.05, z], finish: 'stone' });
+    };
     for (const side of [-1, 1]) {
-      const tread = toonMesh(new THREE.BoxGeometry(0.4, 0.5, 2.3), Palette.ink, { outline: 0.02 });
-      tread.position.set(side * 0.9, 0.3, 0);
-      hull.add(tread);
-      for (let i = 0; i < 4; i++) {
-        const wheel = toonMesh(new THREE.CylinderGeometry(0.18, 0.18, 0.42, 10), 0x6a6488, { outline: false });
-        wheel.rotation.z = Math.PI / 2;
-        wheel.position.set(side * 0.9, 0.22, -0.8 + i * 0.53);
-        hull.add(wheel);
+      for (let i = 0; i < 24; i++) brick(-HALF_X + 0.5 + i, side * (HALF_Z + 0.32), 1, 0.62, i + (side > 0 ? 2 : 0));
+      for (let i = 0; i < 16; i++) brick(side * (HALF_X + 0.32), -HALF_Z + 0.5 + i, 0.62, 1, i + (side > 0 ? 1 : 0));
+      for (const z of [-1, 1]) {
+        for (let k = 0; k < 9; k++) {
+          const [row, n] = k < 5 ? [0, k] : [1, k - 4.5];
+          const a = (n / 4) * (Math.PI / 2);
+          wall.add(new THREE.CapsuleGeometry(0.2, 0.42, 6, 16).rotateZ(Math.PI / 2), k % 2 ? 0xd8bc84 : 0xc8a870, { at: [side * (HALF_X + 0.9 - Math.cos(a) * 1.2), 0.2 + row * 0.32, z * (HALF_Z + 0.9 - Math.sin(a) * 1.2)], rot: [0, side * z * (Math.PI / 2 - a), 0], scale: [1, 0.85, 1.15], finish: 'fabric' });
+        }
+        // Striped corner beacons.
+        const at = [side * (HALF_X + 0.75), z * (HALF_Z + 0.75)];
+        for (let k = 0; k < 5; k++) wall.add(new THREE.CylinderGeometry(0.17, 0.17, 0.36, 24), k % 2 ? 0x2f333d : HAZARD, { at: [at[0], 0.6 + k * 0.36, at[1]], roughness: 0.45 });
+        wall.add(new THREE.SphereGeometry(0.24, 24, 14), 0xff5a30, { at: [at[0], 2.42, at[1]], glow: 1.4 });
       }
     }
+    s.add(wall.mesh());
+
+    CRATES.forEach(([x, z, h], i) => {
+      const c = i === 0 ? crate(h, h * 1.6, 0x4e7f86, 0x35565f, BRASS) : crate(h, h * 1.6, 0xc08a4e, 0x80522e, GUNMETAL);
+      c.position.set(x, 0.02, z);
+      s.add(c);
+    });
+
+    // Camp gear outside the walls.
+    for (const [mesh, x, z, ry] of [
+      [tent(0x4f8f8a), -14.6, -4.6, 1.2], [tent(0xc2513c), 14.8, 2.6, -1.3], [barrel(0xb8432f, GUNMETAL), 14.1, -2.2, 0], [barrel(0x3f6f8a, GUNMETAL), 14.9, -1.4, 0], [barrel(0xb8432f, GUNMETAL), -14.2, 1.8, 0],
+      [crate(0.5, 0.9, 0xc08a4e, 0x80522e, GUNMETAL), -14.6, 3.3, 0.4], [crate(0.42, 0.8, 0x4e7f86, 0x35565f, BRASS), 14.2, 5.6, 0.7],
+    ] as const) {
+      mesh.position.set(x, height(x, z), z);
+      mesh.rotation.y = ry;
+      s.add(mesh);
+    }
+    const clear = (x: number, z: number) => out(x, z) > 1.3 && Math.hypot(x + 14.6, z + 4.6) > 2.6 && Math.hypot(x - 14.8, z - 2.6) > 2.6;
+    s.add(copies(cactus(0), spots(41, 13, [19, 14], clear, [0.6, 1], [0, -3]), true, height), copies(cactus(1), spots(42, 11, [19, 14], clear, [0.6, 1.1], [0, -3]), true, height));
+    s.add(copies(rock(1, 0xc06a44), spots(43, 26, [19, 14], clear, [0.35, 1.1], [0, -3]), true, height), copies(rock(3, 0xd8905a), spots(44, 18, [19, 14], clear, [0.3, 0.8], [0, -3]), true, height));
+    s.add(copies(grassTuft(0xa88a3c, 0xe8d080), spots(45, 120, [19, 13], (x, z) => out(x, z) > 1, [0.9, 1.8], [0, -2]), false, height));
+    this.motes = new Motes(8, 70, [14, 2, 9], [0, 0, 0], 0xffe0a8, 0.1, 0.2);
+    s.add(this.motes.points);
+  }
+
+  private buildTank(team: number, driver: MinigamePlayer, gunner: MinigamePlayer): Tank {
+    const color = deepen(this.teamColors[team]);
+    const hull = new THREE.Group();
+    hull.add(hullModel(color));
+    const treads = [-1, 1].map((side): Tread => {
+      const links = new THREE.InstancedMesh(linkModel().geometry, mixedSurface(), LINKS);
+      links.castShadow = links.receiveShadow = true;
+      links.frustumCulled = false;
+      hull.add(links);
+      return { links, side, roll: 0 };
+    });
     const turret = new THREE.Group();
-    const dome = toonMesh(new THREE.CylinderGeometry(0.55, 0.65, 0.4, 16), color, { outline: 0.03 });
-    dome.position.y = 0.2;
-    const barrel = toonMesh(new THREE.CylinderGeometry(0.12, 0.14, 1.4, 10), Palette.ink, { outline: 0.02 });
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.25, 0.95);
-    turret.add(dome, barrel);
+    turret.add(turretModel(color));
     turret.position.set(0, 0.94, -0.2);
     hull.add(turret);
 
@@ -163,7 +362,7 @@ class TankTangle extends Minigame {
     hull.position.set(x, 0, 0);
     const yaw = team === 0 ? Math.PI / 2 : -Math.PI / 2;
     this.scene.add(hull);
-    return { team, driver, gunner, hull, turret, yaw, aim: yaw, vel: new THREE.Vector3(), hp: HP, reload: 1, flash: 0, miss: 0, orbit: team === 0 ? 1 : -1 };
+    return { team, driver, gunner, hull, turret, yaw, aim: yaw, vel: new THREE.Vector3(), hp: HP, reload: 1, flash: 0, miss: 0, orbit: team === 0 ? 1 : -1, treads, lastYaw: yaw };
   }
 
   private renderScore(): void {
@@ -226,9 +425,10 @@ class TankTangle extends Minigame {
 
   private fire(t: Tank): void {
     const dir = new THREE.Vector3(Math.sin(t.aim), 0, Math.cos(t.aim));
-    const mesh = toonMesh(new THREE.SphereGeometry(0.22, 12, 8), Palette.ink, { outline: 0.02 });
+    const mesh = shellModel();
     mesh.position.copy(t.hull.position).addScaledVector(dir, 1.7).setY(1.2);
     this.scene.add(mesh);
+    this.bursts.add(mesh.position, [0xffd27a, 0xff8a3a, 0x9a8878], 0.55, 0.35, 10);
     this.shells.push({ mesh, vel: dir.multiplyScalar(SHELL_SPEED), team: t.team });
     t.reload = RELOAD;
     t.miss = (this.game.rng.next() * 2 - 1) * 0.16;
@@ -237,13 +437,43 @@ class TankTangle extends Minigame {
   }
 
   private blast(at: THREE.Vector3, big: boolean): void {
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(big ? 0.9 : 0.5, 14, 10),
-      new THREE.MeshBasicMaterial({ color: big ? Palette.yellow : Palette.cream, transparent: true, opacity: 0.9 }),
-    );
-    mesh.position.copy(at);
-    this.scene.add(mesh);
-    this.blasts.push({ mesh, t: 0 });
+    this.bursts.add(at, big ? [0xff8a2a, 0xffc040, 0x5a4a4a, 0xff5a2a] : [0xe0b070, 0xc08a50, 0xf0d8a0], big ? 1.5 : 0.8, big ? 0.7 : 0.5, big ? 26 : 14);
+  }
+
+  /** Lays the links around the loop, shifted by how far each side has rolled. */
+  private rollTreads(t: Tank, dt: number): void {
+    const forward = t.vel.x * Math.sin(t.yaw) + t.vel.z * Math.cos(t.yaw);
+    const spin = dt > 0 ? wrap(t.yaw - t.lastYaw) / dt : 0;
+    t.lastYaw = t.yaw;
+    const o = new THREE.Object3D();
+    const bend = LOOP_R * Math.PI;
+    for (const tr of t.treads) {
+      tr.roll += (forward - spin * tr.side * 0.92) * dt;
+      for (let i = 0; i < LINKS; i++) {
+        let d = ((((i / LINKS) * LOOP - tr.roll) % LOOP) + LOOP) % LOOP;
+        // Bottom run, back curve, top run, front curve.
+        if (d < LOOP_L * 2) {
+          o.position.set(0, 0, LOOP_L - d);
+          o.rotation.x = Math.PI;
+        } else if ((d -= LOOP_L * 2) < bend) {
+          const a = d / LOOP_R;
+          o.position.set(0, LOOP_R - Math.cos(a) * LOOP_R, -LOOP_L - Math.sin(a) * LOOP_R);
+          o.rotation.x = Math.PI + a;
+        } else if ((d -= bend) < LOOP_L * 2) {
+          o.position.set(0, LOOP_R * 2, d - LOOP_L);
+          o.rotation.x = 0;
+        } else {
+          const a = (d - LOOP_L * 2) / LOOP_R;
+          o.position.set(0, LOOP_R + Math.cos(a) * LOOP_R, LOOP_L + Math.sin(a) * LOOP_R);
+          o.rotation.x = a;
+        }
+        o.position.x = tr.side * 0.92;
+        o.position.y += 0.05;
+        o.updateMatrix();
+        tr.links.setMatrixAt(i, o.matrix);
+      }
+      tr.links.instanceMatrix.needsUpdate = true;
+    }
   }
 
   play(dt: number): void {
@@ -348,15 +578,10 @@ class TankTangle extends Minigame {
 
   animate(dt: number): void {
     super.animate(dt);
-    for (const bl of [...this.blasts]) {
-      bl.t += dt;
-      bl.mesh.scale.setScalar(1 + bl.t * 4);
-      (bl.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.9 - bl.t * 2.5);
-      if (bl.t > 0.4) {
-        this.scene.remove(bl.mesh);
-        this.blasts.splice(this.blasts.indexOf(bl), 1);
-      }
-    }
+    this.bursts.update(dt);
+    this.motes.update(this.t);
+    for (const t of this.tanks) this.rollTreads(t, dt);
+    for (const s of this.shells) s.mesh.rotation.x += dt * 14;
     // Hit tanks blink.
     for (const t of this.tanks) t.hull.visible = t.flash <= 0 || Math.floor(t.flash * 20) % 2 === 0;
   }
