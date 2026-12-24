@@ -16,6 +16,7 @@ const BOARDS = [
   { id: 'jungle', name: 'Jade Temple', ready: true },
   { id: 'mountain', name: 'Frostbite Peak', ready: true },
   { id: 'manor', name: 'Hollow Hill Manor', ready: true },
+  { id: 'reef', name: 'Bubble Reef', ready: true },
 ];
 const TURNS = [10, 15, 20];
 
