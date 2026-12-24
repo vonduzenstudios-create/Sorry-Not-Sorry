@@ -1,199 +1,212 @@
 import * as THREE from 'three';
-import { toonMesh } from '../render/toon';
+import { cachedModel, Model } from '../render/model';
+import { ball, blend, carve, ellipsoid, limb, lock, mirror, overlap, place, ripple, ringY, taper, type Sdf } from '../render/sculpt';
+import { faceDecal } from './anatomy';
 import type { Character, Rig } from './character';
 import type { Expression, Face } from './face';
 import type { CharacterDef } from './roster';
 
 /**
- * Zuzu, a cat-like alien. Unlike the chibi humans she is all head and tail:
- * a wide fuzzy skull with tall ears and glowing antennae, a little bean body
- * on stubby digitigrade legs, and a long curling tail that swishes on its own.
+ * Zuzu, a cat-like alien. Unlike the humans she is all head and tail: a wide
+ * fluffy skull with tall ears and glowing antennae, a little bean body on
+ * stubby legs, and a long curling tail that swishes on its own.
  */
 
-const FUR = 0xa9e7dc;
-const FUR_DARK = 0x6fc7bd;
-const CREAM = 0xfff3e2;
-const PINK = 0xffb3c7;
-const GLOW = 0xd99bff;
+const FUR = 0x6fd9c8;
+const FUR_DARK = 0x2f9f9c;
+const CREAM = 0xfff0dc;
+const PINK = 0xff9fba;
+const GLOW = 0xc77dff;
 const ACCENT = 0x3fc4d8;
-const EYE = '#ffc94a';
+const COLLAR = 0x5b3fc4;
+const EYE = '#ffb92e';
 
 const HIP_Y = 0.4;
-const HEAD_R = 0.5;
 const HEAD_Y = 0.4;
-const TAIL_SEGMENTS = 9;
+const TAIL_SEGMENTS = 10;
+const SEG = 0.1;
 
 export const ZUZU: CharacterDef = {
   id: 'zuzu',
   name: 'Zuzu',
   tagline: 'Came in peace. Stayed for coins.',
-  colors: {
-    accent: ACCENT,
-    skin: FUR,
-    top: FUR,
-    bottom: FUR_DARK,
-    shoes: CREAM,
-  },
+  colors: { accent: ACCENT, skin: FUR, top: FUR, bottom: FUR_DARK, shoes: CREAM },
   face: { style: 'human', eyeColor: EYE, draw: drawCatFace },
   build: buildZuzu,
 };
 
+const dark = new THREE.Color(FUR_DARK);
+const cream = new THREE.Color(CREAM);
+const mix = THREE.MathUtils.smoothstep;
+
+const HEAD: Sdf = blend(
+  0.1,
+  ellipsoid([0, HEAD_Y + 0.02, 0], [0.53, 0.44, 0.47]),
+  mirror(ball(0.27, HEAD_Y - 0.14, 0.19, 0.17)),
+  // Soft two-lobed muzzle.
+  mirror(ellipsoid([0.055, HEAD_Y - 0.115, 0.42], [0.085, 0.065, 0.07])),
+);
+
+/** Tufts of fluff sweeping back off the cheeks. */
+const RUFF: Sdf = mirror(
+  blend(
+    0.03,
+    ...[0, 1, 2, 3].map((i) => {
+      const y = HEAD_Y + 0.02 - i * 0.095;
+      return lock([[0.4, y + 0.04, 0.06], [0.52, y - 0.01, -0.01], [0.635 - Math.abs(i - 1.3) * 0.035, y - 0.075, -0.09]], taper(0.095, 0.02), 6);
+    }),
+  ),
+);
+
 function buildZuzu(_def: CharacterDef, face: Face): Rig {
+  const group = (parent: THREE.Object3D, x = 0, y = 0, z = 0) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    parent.add(g);
+    return g;
+  };
+  const part = (name: string, parent: THREE.Object3D, build: (m: Model) => void) =>
+    parent.add(
+      cachedModel(`zuzu:${name}`, () => {
+        const m = new Model();
+        build(m);
+        return m;
+      }),
+    );
   const body = new THREE.Group();
-  const hips = new THREE.Group();
-  hips.position.y = HIP_Y;
-  body.add(hips);
+  const hips = group(body, 0, HIP_Y);
 
-  // Stubby haunches with big round paws.
+  // Round haunches running into big soft paws with toes and beans.
   const [legL, legR] = [-1, 1].map((side) => {
-    const pivot = new THREE.Group();
-    pivot.position.x = side * 0.15;
-    const haunch = toonMesh(new THREE.SphereGeometry(0.15, 16, 12), FUR, { outline: 0.022 });
-    haunch.scale.set(0.95, 1.1, 1.15);
-    haunch.position.set(0, -0.1, -0.02);
-    const paw = toonMesh(new THREE.SphereGeometry(0.12, 16, 12), CREAM, { outline: 0.022 });
-    paw.scale.set(1, 0.62, 1.35);
-    paw.position.set(0, -0.31, 0.06);
-    pivot.add(haunch, paw);
-    // Toe beans peek out the front.
-    for (const dx of [-0.05, 0, 0.05]) {
-      const bean = toonMesh(new THREE.SphereGeometry(0.026, 8, 6), PINK, { outline: false });
-      bean.position.set(dx, -0.33, 0.21);
-      pivot.add(bean);
-    }
-    return pivot;
+    const leg = group(hips, side * 0.15);
+    part('leg', leg, (m) => {
+      const paw = carve(0.02, blend(0.05, ellipsoid([0, -0.315, 0.055], [0.12, 0.078, 0.15]), ...[-0.062, 0, 0.062].map((x) => ball(x, -0.325, 0.165, 0.05))), (_x, y) => y + 0.385);
+      m.sculpt(blend(0.07, ellipsoid([0, -0.1, -0.02], [0.145, 0.17, 0.165]), limb([0, -0.14, -0.01], [0, -0.28, 0.01], 0.105, 0.095), paw), FUR, {
+        cell: 0.022,
+        min: [-0.2, -0.41, -0.22],
+        max: [0.2, 0.12, 0.28],
+        finish: 'fur',
+        paint: (c, _x, y, z) => void c.lerp(cream, mix(-y + z * 0.35, 0.22, 0.29)),
+      });
+    });
+    return leg;
   });
-  hips.add(legL, legR);
 
-  // A pear-shaped bean of a body with a cream belly.
-  const torso = new THREE.Group();
-  hips.add(torso);
-  const trunk = toonMesh(new THREE.SphereGeometry(0.3, 24, 16), FUR);
-  trunk.scale.set(1.02, 1.1, 0.92);
-  trunk.position.y = 0.22;
-  const belly = toonMesh(new THREE.SphereGeometry(0.22, 20, 14), CREAM, { outline: false });
-  belly.scale.set(1, 1.15, 0.6);
-  belly.position.set(0, 0.18, 0.15);
-  torso.add(trunk, belly);
+  const torso = group(hips);
+  part('torso', torso, (m) => {
+    m.sculpt(blend(0.14, ellipsoid([0, 0.17, 0], [0.3, 0.28, 0.275]), ellipsoid([0, 0.4, 0.0], [0.215, 0.17, 0.2])), FUR, {
+      cell: 0.024,
+      min: [-0.36, -0.16, -0.34],
+      max: [0.36, 0.62, 0.34],
+      finish: 'fur',
+      paint: (c, x, y, z) => {
+        if (z > 0) c.lerp(cream, mix(1 - Math.hypot(x / 0.2, (y - 0.17) / 0.25), 0, 0.28));
+        else c.lerp(dark, mix(Math.sin(y * 26) * (0.24 - Math.abs(x)) * 5, 0.25, 0.55) * 0.85);
+      },
+    });
+    // Fluffy bib.
+    const bib = blend(0.02, ...[-2, -1, 0, 1, 2].map((i) => lock([[i * 0.05, 0.45, 0.15], [i * 0.062, 0.37, 0.235], [i * 0.05, 0.27 + Math.abs(i) * 0.035, 0.262 - Math.abs(i) * 0.014]], taper(0.056, 0.02), 6)));
+    m.sculpt(bib, CREAM, { cell: 0.018, min: [-0.22, 0.2, 0.05], max: [0.22, 0.55, 0.33], finish: 'fur' });
+    // Star-traveler's collar with a glowing crystal.
+    m.sculpt(ringY([0, 0.505, 0], 0.19, 0.042, 0.95), COLLAR, { cell: 0.019, min: [-0.27, 0.43, -0.27], max: [0.27, 0.58, 0.27], roughness: 0.35 });
+    m.add(new THREE.TorusGeometry(0.052, 0.013, 12, 32), 0xffd27a, { at: [0, 0.475, 0.222], rot: [-0.25, 0, 0], finish: 'metal' });
+    m.add(new THREE.OctahedronGeometry(0.046), 0xffe45c, { at: [0, 0.475, 0.228], scale: [1, 1.15, 0.6], glow: 1.4, roughness: 0.1 });
+    m.pair(new THREE.SphereGeometry(0.014, 16, 12), 0x8ff6ff, { at: [0.115, 0.51, 0.195], glow: 1.6 });
+  });
 
-  // Space collar with a glowing star gem.
-  const collar = toonMesh(new THREE.TorusGeometry(0.2, 0.045, 8, 28), ACCENT, { outline: 0.015 });
-  collar.rotation.x = Math.PI / 2;
-  collar.position.y = 0.5;
-  const gem = toonMesh(new THREE.OctahedronGeometry(0.07), 0xfff27a, { outline: 0.015, emissive: 0x665500 });
-  gem.position.set(0, 0.44, 0.22);
-  gem.scale.set(1, 1.2, 0.6);
-  torso.add(collar, gem);
-
-  // Short arms ending in mitten paws.
   const [armL, armR] = [-1, 1].map((side) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(side * 0.28, 0.4, 0.02);
-    const limb = toonMesh(new THREE.CapsuleGeometry(0.065, 0.16, 4, 10), FUR, { outline: 0.02 });
-    limb.position.y = -0.13;
-    const paw = toonMesh(new THREE.SphereGeometry(0.09, 14, 10), CREAM, { outline: 0.02 });
-    paw.position.y = -0.29;
-    pivot.add(limb, paw);
-    return pivot;
+    const arm = group(torso, side * 0.24, 0.4, 0.02);
+    part(`arm${side}`, arm, (m) =>
+      m.sculpt(blend(0.03, limb([-side * 0.03, 0, 0], [side * 0.03, -0.24, 0.02], 0.085, 0.072), ellipsoid([side * 0.03, -0.29, 0.025], [0.078, 0.082, 0.085]), ...[-0.045, 0, 0.045].map((z) => ball(side * 0.03, -0.345, 0.03 + z, 0.034))), FUR, {
+        cell: 0.02,
+        min: [-0.15, -0.41, -0.12],
+        max: [0.15, 0.11, 0.17],
+        finish: 'fur',
+        paint: (c, _x, y) => void c.lerp(cream, mix(-y, 0.2, 0.25)),
+      }),
+    );
+    const hand = group(arm, side * 0.03, -0.27, 0.025);
+    return Object.assign(arm, { hand });
   });
-  torso.add(armL, armR);
 
-  // Oversized, slightly wide head.
-  const head = new THREE.Group();
-  head.position.y = 0.52;
-  torso.add(head);
-  const skull = toonMesh(new THREE.SphereGeometry(HEAD_R, 32, 20), FUR);
-  skull.scale.set(1.12, 0.94, 1);
-  skull.position.y = HEAD_Y;
-  head.add(skull);
-  // Fluffy cheek ruffs.
-  for (const side of [-1, 1]) {
-    const ruff = toonMesh(new THREE.ConeGeometry(0.16, 0.3, 10), FUR, { outline: 0.02 });
-    ruff.rotation.z = side * (Math.PI / 2 + 0.35);
-    ruff.position.set(side * 0.5, HEAD_Y - 0.14, 0.02);
-    ruff.scale.set(1, 1, 0.7);
-    head.add(ruff);
-  }
-  const facePatch = new THREE.Mesh(
-    new THREE.SphereGeometry(HEAD_R * 1.02, 32, 16, Math.PI / 2 - 0.85, 1.7, Math.PI / 2 - 0.8, 1.6),
-    new THREE.MeshBasicMaterial({ map: face.texture, transparent: true, depthWrite: false }),
-  );
-  facePatch.scale.copy(skull.scale);
-  facePatch.position.y = HEAD_Y;
-  head.add(facePatch);
-  // Forehead stripes.
-  for (const [x, rz] of [
-    [-0.12, 0.25],
-    [0, 0],
-    [0.12, -0.25],
-  ] as const) {
-    const stripe = toonMesh(new THREE.CapsuleGeometry(0.028, 0.1, 4, 8), FUR_DARK, { outline: false });
-    stripe.rotation.set(-0.6, 0, rz);
-    stripe.position.set(x * 1.1, HEAD_Y + 0.38, 0.27);
-    head.add(stripe);
-  }
+  const head = group(torso, 0, 0.5);
+  part('head', head, (m) => {
+    m.sculpt(blend(0.05, HEAD, RUFF), FUR, {
+      cell: 0.0245,
+      min: [-0.7, -0.12, -0.52],
+      max: [0.7, 0.92, 0.54],
+      finish: 'fur',
+      paint: (c, x, y, z) => {
+        const ax = Math.abs(x);
+        // Pale muzzle and ruff tips, dark tiger stripes over the crown.
+        c.lerp(cream, z > 0.25 ? mix(1 - Math.hypot(x / 0.17, (y - (HEAD_Y - 0.13)) / 0.1), 0, 0.25) : 0);
+        c.lerp(cream, mix(ax, 0.55, 0.63) * 0.9);
+        const crown = mix(y, HEAD_Y + 0.2, HEAD_Y + 0.3);
+        const stripe = Math.max(mix(0.03 - ax, 0, 0.012), mix(0.028 - Math.abs(ax - 0.13 - (y - 0.8) * -0.25), 0, 0.012));
+        c.lerp(dark, crown * stripe * mix(z, -0.32, -0.2));
+      },
+    });
+    // Crest of fluff between the ears.
+    const crest = blend(0.02, ...[[-0.07, 0.95, 0.14], [0, 1.0, 0.2], [0.075, 0.94, 0.12]].map(([x, y, z]) => lock([[x * 0.6, 0.78, 0.05], [x, 0.88, 0.12], [x * 1.5, y, z]], taper(0.062, 0.02), 6)));
+    m.sculpt(crest, FUR, { cell: 0.018, min: [-0.22, 0.7, -0.06], max: [0.22, 1.05, 0.3], finish: 'fur' });
+    m.add(new THREE.SphereGeometry(0.03, 24, 16), 0xff7f9f, { at: [0, HEAD_Y - 0.06, 0.482], scale: [1.25, 0.8, 0.8], roughness: 0.18 });
+    for (const s of [-1, 1]) {
+      for (let i = -1; i <= 1; i++) {
+        const w = new THREE.CatmullRomCurve3([[0.1, -0.11 + i * 0.022, 0.465], [0.27, -0.095 + i * 0.05, 0.47], [0.46, -0.13 + i * 0.085, 0.38]].map(([x, y, z]) => new THREE.Vector3(s * x, HEAD_Y + y, z)));
+        m.add(new THREE.TubeGeometry(w, 14, 0.0042, 6), 0xffffff, { roughness: 0.3 });
+      }
+    }
+  });
+  head.add(faceDecal('zuzu', HEAD, face, [0, HEAD_Y, 0], 1.7, 1.6, 0.25));
 
-  // Tall ears with pink insides and a tuft.
-  const ears: THREE.Group[] = [];
-  for (const side of [-1, 1]) {
-    const ear = new THREE.Group();
-    ear.position.set(side * 0.3, HEAD_Y + 0.34, -0.02);
-    ear.rotation.set(-0.12, 0, -side * 0.38);
-    const outer = toonMesh(new THREE.ConeGeometry(0.17, 0.42, 12), FUR, { outline: 0.022 });
-    outer.scale.z = 0.55;
-    outer.position.y = 0.16;
-    const inner = toonMesh(new THREE.ConeGeometry(0.11, 0.3, 12), PINK, { outline: false });
-    inner.scale.z = 0.3;
-    inner.position.set(0, 0.13, 0.045);
-    const tuft = toonMesh(new THREE.SphereGeometry(0.045, 8, 6), CREAM, { outline: 0.012 });
-    tuft.position.y = 0.38;
-    ear.add(outer, inner, tuft);
-    head.add(ear);
-    ears.push(ear);
-  }
+  // Tall ears, cupped, pink and tufted inside.
+  const ears = [-1, 1].map((side) => {
+    const ear = group(head, side * 0.29, HEAD_Y + 0.33, -0.02);
+    part('ear', ear, (m) => {
+      const cone = place(limb([0, 0, 0], [0, 0.36, 0], 0.17, 0.028), [0, 0, 0]);
+      const outer: Sdf = (x, y, z) => cone(x, y, z / 0.5) * 0.62;
+      const cup: Sdf = (x, y, z) => limb([0, 0.02, 0], [0, 0.31, 0], 0.125, 0.012)(x, y, (z - 0.085) / 0.55) * 0.62;
+      m.sculpt(carve(0.02, outer, cup), FUR, { cell: 0.02, min: [-0.2, -0.16, -0.12], max: [0.2, 0.42, 0.13], finish: 'fur', paint: (c, x, y, z) => void (z > 0.012 && cup(x, y, z) < 0.012 ? c.set(PINK) : c.lerp(dark, mix(y, 0.2, 0.34))) });
+      const tuft = blend(0.015, ...[-0.045, 0.0, 0.045].map((x, i) => lock([[x, -0.02, 0.045], [x * 1.1, 0.07, 0.085], [x * 0.7, 0.15 + (i % 2) * 0.04, 0.075]], taper(0.034, 0.02), 5)));
+      m.sculpt(tuft, CREAM, { cell: 0.0165, min: [-0.1, -0.07, 0], max: [0.1, 0.23, 0.14], finish: 'fur' });
+    });
+    return ear;
+  });
 
-  // Two curly antennae with glowing bulbs.
-  const antennae: THREE.Group[] = [];
-  for (const side of [-1, 1]) {
-    const ant = new THREE.Group();
-    ant.position.set(side * 0.1, HEAD_Y + 0.42, 0.06);
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(side * 0.05, 0.18, 0.04),
-      new THREE.Vector3(side * 0.16, 0.32, 0.02),
-      new THREE.Vector3(side * 0.26, 0.36, -0.02),
-    ]);
-    const stalk = toonMesh(new THREE.TubeGeometry(curve, 16, 0.022, 6), FUR_DARK, { outline: 0.012 });
-    const bulb = toonMesh(new THREE.SphereGeometry(0.07, 14, 10), GLOW, { outline: 0.016, emissive: 0x5a2a88 });
-    bulb.position.set(side * 0.27, 0.37, -0.02);
-    ant.add(stalk, bulb);
-    head.add(ant);
-    antennae.push(ant);
-  }
+  // Curly antennae with glowing bulbs.
+  const antennae = [-1, 1].map((side) => {
+    const ant = group(head, side * 0.1, HEAD_Y + 0.42, 0.02);
+    part(`antenna${side}`, ant, (m) => {
+      const curve = new THREE.CatmullRomCurve3([[0, -0.03, 0], [0.04, 0.17, 0.05], [0.14, 0.31, 0.06], [0.25, 0.32, 0.03], [0.26, 0.25, 0.02]].map(([x, y, z]) => new THREE.Vector3(side * x, y, z)));
+      m.add(new THREE.TubeGeometry(curve, 28, 0.0165, 12), FUR_DARK, { roughness: 0.45 });
+      m.add(new THREE.SphereGeometry(0.06, 28, 20), GLOW, { at: [side * 0.262, 0.215, 0.02], glow: 1.5, roughness: 0.15 });
+      m.add(new THREE.TorusGeometry(0.03, 0.01, 10, 24), 0xffd27a, { at: [side * 0.262, 0.262, 0.02], rot: [Math.PI / 2, 0, 0], finish: 'metal' });
+    });
+    return ant;
+  });
 
-  // A long tail: a chain of shrinking segments, each its own pivot so the
-  // swish ripples from base to tip. Ends in a glowing puff.
-  const tail = new THREE.Group();
-  tail.position.set(0, 0.08, -0.24);
-  torso.add(tail);
-  const tailJoints: THREE.Group[] = [];
+  // The tail is a chain of overlapping tapered segments, each its own pivot,
+  // so the swish ripples from base to tip.
+  const tail = group(torso, 0, 0.06, -0.22);
+  const joints: THREE.Group[] = [];
   let parent: THREE.Object3D = tail;
-  const segLen = 0.11;
+  const girth = (i: number) => 0.062 + Math.sin((i / TAIL_SEGMENTS) * Math.PI * 0.8) * 0.024;
   for (let i = 0; i < TAIL_SEGMENTS; i++) {
-    const joint = new THREE.Group();
-    if (i > 0) joint.position.y = segLen;
-    const r = 0.07 - i * 0.003;
-    const seg = toonMesh(new THREE.SphereGeometry(r, 10, 8), i % 3 === 2 ? FUR_DARK : FUR, { outline: 0.016 });
-    seg.scale.y = 1.25;
-    seg.position.y = segLen * 0.5;
-    joint.add(seg);
-    parent.add(joint);
-    tailJoints.push(joint);
+    const joint = group(parent, 0, i > 0 ? SEG : 0, 0);
+    part(`tail${i}`, joint, (m) => {
+      const s = ripple(limb([0, 0, 0], [0, SEG, 0], girth(i), girth(i + 1)), (x, y, z) => Math.sin(y * 80 + Math.atan2(z, x) * 3) * 0.0025);
+      m.sculpt(s, i % 3 === 2 ? FUR_DARK : FUR, { cell: 0.024, min: [-0.12, -0.1, -0.12], max: [0.12, 0.21, 0.12], finish: 'fur' });
+    });
+    joints.push(joint);
     parent = joint;
   }
-  const tip = toonMesh(new THREE.SphereGeometry(0.1, 14, 10), GLOW, { outline: 0.02, emissive: 0x5a2a88 });
-  tip.position.y = segLen + 0.04;
-  parent.add(tip);
+  part('tip', parent, (m) => {
+    const flame = overlap(0.01, blend(0.03, ...[0, 1, 2, 3, 4].map((i) => {
+      const a = (i / 5) * Math.PI * 2;
+      return lock([[0, SEG, 0], [Math.cos(a) * 0.075, SEG + 0.09, Math.sin(a) * 0.075], [Math.cos(a + 0.6) * 0.03, SEG + 0.23, Math.sin(a + 0.6) * 0.03]], taper(0.065, 0.02), 6);
+    })), (_x, y) => SEG - 0.05 - y);
+    m.sculpt(flame, GLOW, { cell: 0.021, min: [-0.17, 0.02, -0.17], max: [0.17, 0.4, 0.17], finish: 'fur', glow: 0.55 });
+  });
 
   let t = Math.random() * 10;
   const tick = (dt: number, character: Character): void => {
@@ -201,13 +214,13 @@ function buildZuzu(_def: CharacterDef, face: Face): Rig {
     const excited = character.pose === 'cheer' || character.pose === 'jump';
     const droop = character.pose === 'sulk';
     const speed = excited ? 9 : character.pose === 'walk' ? 6 : 2.4;
-    const amp = excited ? 0.32 : droop ? 0.05 : 0.18;
+    const amp = excited ? 0.3 : droop ? 0.05 : 0.17;
     // Base sweeps back and up, then the tail curls forward over the top.
     tail.rotation.x = droop ? -2.3 : -1.95;
-    tailJoints.forEach((j, i) => {
+    joints.forEach((j, i) => {
       const k = i / TAIL_SEGMENTS;
       j.rotation.z = Math.sin(t * speed - i * 0.55) * amp * (0.4 + k);
-      j.rotation.x = i === 0 ? 0 : droop ? 0.06 : 0.12 + k * 0.32;
+      j.rotation.x = i === 0 ? 0 : droop ? 0.06 : 0.1 + k * 0.3;
     });
     antennae.forEach((a, i) => {
       a.rotation.z = Math.sin(t * (excited ? 12 : 3) + i * 1.7) * (excited ? 0.25 : 0.08);
@@ -216,132 +229,127 @@ function buildZuzu(_def: CharacterDef, face: Face): Rig {
     ears.forEach((e, i) => {
       const side = i === 0 ? -1 : 1;
       const twitch = Math.max(0, Math.sin(t * 1.3 + i * 2.4) - 0.92) * 6;
-      e.rotation.z = -side * (droop ? 0.95 : 0.38 + twitch * 0.25);
-      e.rotation.x = droop ? 0.35 : -0.12;
+      e.rotation.z = -side * (droop ? 0.95 : 0.36 + twitch * 0.25);
+      e.rotation.x = droop ? 0.35 : -0.1;
+      e.rotation.y = side * 0.25;
     });
   };
 
-  return { body, hips, torso, head, armL, armR, legL, legR, tick };
+  return { body, hips, torso, head, armL, armR, legL, legR, handL: armL.hand, handR: armR.hand, tick };
 }
 
-/** Big alien cat eyes with slit pupils, a pink nose, an ":3" mouth and whiskers. */
+/** Big alien cat eyes with slit pupils and an expressive little mouth. */
 function drawCatFace(g: CanvasRenderingContext2D, e: Expression, blinking: boolean): void {
-  const ink = '#2b2440';
+  const ink = '#1d2436';
   const eyeY = 112;
-  const eyeDx = 52;
   g.lineCap = 'round';
   g.lineJoin = 'round';
 
   for (const side of [-1, 1]) {
-    const x = 128 + side * eyeDx;
+    const x = 128 + side * 53;
+    const blush = g.createRadialGradient(128 + side * 88, 162, 2, 128 + side * 88, 162, 24);
+    blush.addColorStop(0, 'rgba(255, 90, 140, 0.45)');
+    blush.addColorStop(1, 'rgba(255, 90, 140, 0)');
+    g.fillStyle = blush;
+    g.fillRect(100 + side * 88, 134, 56, 56);
+
     if (blinking || e === 'happy') {
       g.strokeStyle = ink;
-      g.lineWidth = 9;
+      g.lineWidth = 8.5;
       g.beginPath();
-      if (e === 'happy') g.arc(x, eyeY + 10, 20, Math.PI * 1.15, Math.PI * 1.85);
-      else g.arc(x, eyeY - 6, 22, Math.PI * 0.15, Math.PI * 0.85);
+      if (e === 'happy') g.arc(x, eyeY + 14, 24, Math.PI * 1.14, Math.PI * 1.86);
+      else g.arc(x, eyeY - 8, 25, Math.PI * 0.14, Math.PI * 0.86);
       g.stroke();
-    } else {
-      // Almond eye tilted up at the outer corner.
-      const h = e === 'surprised' ? 32 : e === 'determined' ? 18 : 27;
-      g.save();
-      g.translate(x, eyeY);
-      g.rotate(side * -0.22);
-      g.fillStyle = EYE;
+      continue;
+    }
+    const h = e === 'surprised' ? 37 : 33;
+    g.save();
+    g.translate(x, eyeY);
+    g.rotate(side * -0.2);
+    g.beginPath();
+    g.ellipse(0, 0, 30, h, 0, 0, Math.PI * 2);
+    g.save();
+    g.clip();
+    const iris = g.createRadialGradient(0, 16, 3, 0, 2, 38);
+    iris.addColorStop(0, '#fff6a8');
+    iris.addColorStop(0.5, EYE);
+    iris.addColorStop(0.85, '#e0660f');
+    iris.addColorStop(1, '#8a2d12');
+    g.fillStyle = iris;
+    g.fillRect(-32, -40, 64, 80);
+    // Fine radial flecks.
+    g.strokeStyle = 'rgba(255, 240, 170, 0.35)';
+    g.lineWidth = 1.4;
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 26) * Math.PI * 2;
       g.beginPath();
-      g.ellipse(0, 0, 25, h, 0, 0, Math.PI * 2);
-      g.fill();
+      g.moveTo(Math.cos(a) * 12, Math.sin(a) * 15);
+      g.lineTo(Math.cos(a) * 24, Math.sin(a) * 27);
+      g.stroke();
+    }
+    g.fillStyle = '#0f0b18';
+    g.beginPath();
+    g.ellipse(0, 1, e === 'surprised' ? 17 : 9, h - 8, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    g.ellipse(-10, -13, 7.5, 9.5, 0, 0, Math.PI * 2);
+    g.fill();
+    g.globalAlpha = 0.7;
+    g.beginPath();
+    g.arc(10, 14, 3.6, 0, Math.PI * 2);
+    g.fill();
+    g.globalAlpha = 1;
+    if (e === 'sad' || e === 'determined') {
+      const [inner, outer] = e === 'determined' ? [-6, -24] : [-26, -8];
+      g.fillStyle = '#5cc6b8';
       g.strokeStyle = ink;
       g.lineWidth = 6;
-      g.stroke();
-      // Vertical slit pupil, rounder when surprised.
-      g.fillStyle = ink;
       g.beginPath();
-      g.ellipse(0, 1, e === 'surprised' ? 13 : 6, h - 5, 0, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = '#ffffff';
-      g.beginPath();
-      g.arc(-8, -h * 0.4, 5, 0, Math.PI * 2);
-      g.fill();
-      g.restore();
-      if (e === 'sad' || e === 'determined') {
-        // Heavy lid sets the mood.
-        g.strokeStyle = ink;
-        g.lineWidth = 8;
-        g.beginPath();
-        const ly = eyeY - h + 4;
-        if (e === 'sad') {
-          g.moveTo(x - side * 22, ly - 6);
-          g.lineTo(x + side * 20, ly + 6);
-        } else {
-          g.moveTo(x - side * 24, ly + 6);
-          g.lineTo(x + side * 20, ly - 8);
-        }
-        g.stroke();
-      }
-    }
-  }
-
-  // Cream muzzle puff under the nose.
-  g.fillStyle = '#fff3e2';
-  for (const side of [-1, 1]) {
-    g.beginPath();
-    g.ellipse(128 + side * 20, 178, 30, 22, 0, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  // Blush.
-  g.fillStyle = 'rgba(255, 120, 160, 0.38)';
-  for (const side of [-1, 1]) {
-    g.beginPath();
-    g.ellipse(128 + side * 82, 162, 16, 9, 0, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  // Whiskers, three per side.
-  g.strokeStyle = ink;
-  g.lineWidth = 3.5;
-  for (const side of [-1, 1]) {
-    for (let i = -1; i <= 1; i++) {
-      g.beginPath();
-      g.moveTo(128 + side * 44, 172 + i * 9);
-      g.quadraticCurveTo(128 + side * 82, 168 + i * 14, 128 + side * 118, 166 + i * 20);
-      g.stroke();
-    }
-  }
-
-  // Nose.
-  g.fillStyle = '#ff8fae';
-  g.strokeStyle = ink;
-  g.lineWidth = 4;
-  g.beginPath();
-  g.moveTo(116, 156);
-  g.lineTo(140, 156);
-  g.lineTo(128, 168);
-  g.closePath();
-  g.fill();
-  g.stroke();
-
-  // Mouth hangs off the nose.
-  g.lineWidth = 6;
-  g.fillStyle = '#7a2d3d';
-  const my = 172;
-  g.beginPath();
-  switch (e) {
-    case 'happy':
-      g.moveTo(108, my);
-      g.quadraticCurveTo(128, my + 30, 148, my);
+      g.moveTo(-side * 44, inner);
+      g.lineTo(side * 44, outer);
+      g.lineTo(side * 44, -60);
+      g.lineTo(-side * 44, -60);
       g.closePath();
       g.fill();
       g.stroke();
-      g.fillStyle = '#ff8fae';
+    }
+    g.restore();
+    g.strokeStyle = ink;
+    g.lineWidth = 5;
+    g.stroke();
+    // Swept outer corner.
+    g.fillStyle = ink;
+    g.beginPath();
+    g.moveTo(side * 16, -h + 3);
+    g.quadraticCurveTo(side * 34, -h + 8, side * 41, -17);
+    g.quadraticCurveTo(side * 31, -12, side * 26, -14);
+    g.closePath();
+    g.fill();
+    g.restore();
+  }
+
+  g.strokeStyle = ink;
+  g.lineWidth = 5;
+  g.fillStyle = '#6d1f33';
+  const my = 184;
+  g.beginPath();
+  switch (e) {
+    case 'happy':
+      g.moveTo(106, my - 2);
+      g.quadraticCurveTo(117, my + 7, 128, my - 3);
+      g.quadraticCurveTo(139, my + 7, 150, my - 2);
+      g.bezierCurveTo(148, my + 32, 108, my + 32, 106, my - 2);
+      g.fill();
+      g.stroke();
+      g.fillStyle = '#ff7d8c';
       g.beginPath();
-      g.ellipse(128, my + 14, 8, 5, 0, 0, Math.PI * 2);
+      g.ellipse(128, my + 16, 11, 6, 0, 0, Math.PI * 2);
       g.fill();
       break;
     case 'sad':
-      g.moveTo(112, my + 14);
-      g.quadraticCurveTo(128, my + 2, 144, my + 14);
+      g.moveTo(113, my + 12);
+      g.quadraticCurveTo(128, my, 143, my + 12);
       g.stroke();
       break;
     case 'surprised':
@@ -350,17 +358,14 @@ function drawCatFace(g: CanvasRenderingContext2D, e: Expression, blinking: boole
       g.stroke();
       break;
     case 'determined':
-      g.moveTo(112, my + 6);
-      g.lineTo(144, my + 4);
+      g.moveTo(112, my + 5);
+      g.quadraticCurveTo(132, my + 9, 146, my - 1);
       g.stroke();
       break;
     default:
-      // ":3" — two little bumps under the nose.
-      g.moveTo(128, my - 4);
-      g.lineTo(128, my);
-      g.arc(119, my, 9, 0, Math.PI);
-      g.moveTo(128, my);
-      g.arc(137, my, 9, Math.PI, 0, true);
+      g.moveTo(109, my - 1);
+      g.quadraticCurveTo(118, my + 10, 128, my - 3);
+      g.quadraticCurveTo(138, my + 10, 147, my - 1);
       g.stroke();
   }
 }

@@ -73,8 +73,7 @@ class CoinShower extends Minigame {
       }
       mesh = ball;
     } else {
-      mesh = makeCoin(value === 5 ? 0.55 : 0.4);
-      if (value === 1) ((mesh as THREE.Mesh).material as THREE.MeshToonMaterial).color.setHex(0xdfe4f0);
+      mesh = makeCoin(value === 5 ? 0.55 : 0.4, value === 1 ? 'silver' : 'gold');
     }
     const a = rng.next() * Math.PI * 2;
     const d = Math.sqrt(rng.next()) * (RADIUS - 0.8);

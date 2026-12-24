@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { bake } from '../render/bake';
 import { Palette } from '../render/palette';
 import { toon, toonMesh } from '../render/toon';
 import { glowSprite, Smoke, textTexture } from './decor';
@@ -53,121 +53,7 @@ export function signPlane(text: string, w: number, h: number, bg = '#fff6e6', fg
   );
 }
 
-/** Ink outline for baked scenery: the hull thickness rides along per vertex. */
-function bakedOutlineMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: { color: { value: new THREE.Color(Palette.ink) } },
-    vertexShader: /* glsl */ `
-      attribute float thick;
-      void main() {
-        vec3 p = position + normalize(normal) * thick;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 color;
-      void main() {
-        gl_FragColor = vec4(color, 1.0);
-        #include <colorspace_fragment>
-      }
-    `,
-    side: THREE.BackSide,
-  });
-}
-
-/**
- * Merge every static mesh under `root` into a couple of vertex-coloured
- * meshes plus a single outline hull, so hundreds of props cost a handful of
- * draw calls. Textured, transparent, double-sided, instanced and `noBake`
- * pieces are moved across untouched.
- */
-export function bake(root: THREE.Object3D): THREE.Group {
-  root.updateMatrixWorld(true);
-  const out = new THREE.Group();
-  const keep: THREE.Object3D[] = [];
-  const fills = new Map<string, { emissive: number; basic: boolean; geos: THREE.BufferGeometry[] }>();
-  const hulls: THREE.BufferGeometry[] = [];
-
-  const add = (mesh: THREE.Mesh, mat: THREE.MeshToonMaterial | THREE.MeshBasicMaterial) => {
-    const hull = mesh.children.find((c) => c.name === 'outline') as THREE.Mesh | undefined;
-    const basic = mat instanceof THREE.MeshBasicMaterial;
-    const emissive = basic ? 0 : (mat as THREE.MeshToonMaterial).emissive.getHex();
-    const key = `${basic}:${emissive}`;
-    let b = fills.get(key);
-    if (!b) fills.set(key, (b = { emissive, basic, geos: [] }));
-    const src = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', src.getAttribute('position').clone());
-    g.setAttribute('normal', src.getAttribute('normal').clone());
-    g.applyMatrix4(mesh.matrixWorld);
-    const n = g.getAttribute('position').count;
-    const col = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) col.set([mat.color.r, mat.color.g, mat.color.b], i * 3);
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    b.geos.push(g);
-    if (hull) {
-      const h = new THREE.BufferGeometry();
-      h.setAttribute('position', g.getAttribute('position'));
-      h.setAttribute('normal', g.getAttribute('normal'));
-      const thick = (hull.material as THREE.ShaderMaterial).uniforms.thickness.value as number;
-      h.setAttribute('thick', new THREE.BufferAttribute(new Float32Array(n).fill(thick), 1));
-      hulls.push(h);
-    }
-  };
-
-  const walk = (o: THREE.Object3D) => {
-    if (o.name === 'outline') return;
-    if (o !== root && o.userData.noBake) {
-      keep.push(o);
-      return;
-    }
-    if (o instanceof THREE.Mesh && !(o instanceof THREE.InstancedMesh)) {
-      const mat = o.material;
-      const bakeable =
-        !Array.isArray(mat) &&
-        mat.side === THREE.FrontSide &&
-        (mat instanceof THREE.MeshToonMaterial || mat instanceof THREE.MeshBasicMaterial) &&
-        !mat.map &&
-        !mat.transparent;
-      if (!bakeable) {
-        keep.push(o);
-        return;
-      }
-      add(o, mat as THREE.MeshToonMaterial);
-    } else if (o !== root && !(o instanceof THREE.Group) && o.type !== 'Object3D') {
-      // Sprites, lines, instanced meshes.
-      keep.push(o);
-      return;
-    }
-    for (const c of o.children) walk(c);
-  };
-  walk(root);
-
-  for (const b of fills.values()) {
-    const geo = mergeGeometries(b.geos, false);
-    if (!geo) continue;
-    let mesh: THREE.Mesh;
-    if (b.basic) {
-      mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true }));
-    } else {
-      const mat = toon(0xffffff, { emissive: b.emissive });
-      mat.vertexColors = true;
-      mesh = new THREE.Mesh(geo, mat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-    }
-    out.add(mesh);
-  }
-  const hullGeo = hulls.length ? mergeGeometries(hulls, false) : null;
-  if (hullGeo) {
-    const hull = new THREE.Mesh(hullGeo, bakedOutlineMaterial());
-    hull.name = 'outline';
-    out.add(hull);
-  }
-  for (const g of [...hulls, ...[...fills.values()].flatMap((b) => b.geos)]) g.dispose();
-  for (const k of keep) out.attach(k);
-  return out;
-}
+export { bake };
 
 /**
  * Bake an animated prop (built at the origin) in its own space: the static
@@ -288,7 +174,7 @@ export function bank(): THREE.Group {
   // Gold dollar plaque.
   const coin = put(b, cyl(0.32, 0.32, 0.08, Palette.yellow, 18, 0.015), 0, 3.95, fz + 0.2);
   coin.rotation.x = Math.PI / 2;
-  (coin.material as THREE.MeshToonMaterial).emissive.setHex(0x332200);
+  (coin.material as THREE.MeshStandardMaterial).emissive.setHex(0x332200);
   return b;
 }
 
@@ -700,7 +586,7 @@ export function coveredWagon(): THREE.Group {
   put(g, box(1.4, 0.5, 3, WOOD, 0.025), 0, 0.95, 0);
   const bonnet = put(g, toonMesh(new THREE.CylinderGeometry(0.85, 0.85, 2.8, 14, 1, true, Math.PI / 2, Math.PI), Palette.cream, { outline: 0.03 }), 0, 1.2, 0);
   bonnet.rotation.x = Math.PI / 2;
-  (bonnet.material as THREE.MeshToonMaterial).side = THREE.DoubleSide;
+  (bonnet.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
   for (const z of [-1.1, 1.1]) {
     for (const x of [-0.78, 0.78]) {
       const w = put(g, wagonWheel(0.5), x, 0.5, z);
@@ -768,7 +654,7 @@ export function flagpole(): { group: THREE.Group; flag: THREE.Object3D } {
   shape.lineTo(1.2, 0);
   shape.lineTo(0, -0.35);
   const cloth = put(flag, new THREE.Mesh(new THREE.ShapeGeometry(shape), toon(Palette.coral)), 0, 0, 0);
-  (cloth.material as THREE.MeshToonMaterial).side = THREE.DoubleSide;
+  (cloth.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
   const star = put(flag, new THREE.Mesh(new THREE.CircleGeometry(0.1, 5), new THREE.MeshBasicMaterial({ color: Palette.cream, side: THREE.DoubleSide })), 0.35, 0, 0.01);
   star.rotation.z = Math.PI / 2;
   return { group: g, flag };

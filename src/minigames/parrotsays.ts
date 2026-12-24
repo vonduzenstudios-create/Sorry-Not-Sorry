@@ -34,7 +34,7 @@ function arrowMesh(size: number): THREE.Mesh {
   const geo = new THREE.ExtrudeGeometry(s, { depth: size * 0.25, bevelEnabled: false });
   geo.center();
   const m = toonMesh(geo, Palette.cream, { outline: 0.03 });
-  (m.material as THREE.MeshToonMaterial) = (m.material as THREE.MeshToonMaterial).clone();
+  (m.material as THREE.MeshStandardMaterial) = (m.material as THREE.MeshStandardMaterial).clone();
   return m;
 }
 
@@ -200,7 +200,7 @@ class ParrotSays extends Minigame {
     const arrow = this.arrows.get(p)!;
     arrow.visible = true;
     arrow.rotation.z = ROT[d];
-    (arrow.material as THREE.MeshToonMaterial).color.setHex(ok ? COLORS[d] : 0x555555);
+    (arrow.material as THREE.MeshStandardMaterial).color.setHex(ok ? COLORS[d] : 0x555555);
     arrow.userData.life = 0.35;
     p.character.rotation.y = FACE[d];
     if (!ok) {
@@ -230,7 +230,7 @@ class ParrotSays extends Minigame {
         const d = this.seq[step];
         this.bigArrow.visible = true;
         this.bigArrow.rotation.z = ROT[d];
-        (this.bigArrow.material as THREE.MeshToonMaterial).color.setHex(COLORS[d]);
+        (this.bigArrow.material as THREE.MeshStandardMaterial).color.setHex(COLORS[d]);
         this.bigArrow.scale.setScalar(1.3);
         this.game.audio.note('pulse', NOTES[d], 0.18, 0.22);
       }

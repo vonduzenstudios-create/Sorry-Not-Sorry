@@ -197,7 +197,7 @@ const glsl = (hex: number) => {
 };
 
 /** Toon material whose colour comes from the per-vertex ground fields. */
-function groundMaterial(): THREE.MeshToonMaterial {
+function groundMaterial(): THREE.MeshStandardMaterial {
   const mat = toon(0xffffff);
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader

@@ -368,7 +368,7 @@ export function greenhouse(): THREE.Group {
   const D = 3.4;
   const H = 2.2;
   put(g, box(W + 0.3, 0.3, D + 0.3, STONE, 0.02), 0, 0.15, 0);
-  const glass = new THREE.MeshToonMaterial({ color: 0xc8fff0, transparent: true, opacity: 0.35, depthWrite: false });
+  const glass = new THREE.MeshStandardMaterial({ color: 0xc8fff0, transparent: true, opacity: 0.35, depthWrite: false });
   const pane = (w: number, h: number) => new THREE.Mesh(new THREE.PlaneGeometry(w, h), glass);
   for (const z of [-D / 2, D / 2]) put(g, pane(W, H), 0, 0.3 + H / 2, z);
   for (const x of [-W / 2, W / 2]) put(g, pane(D, H), x, 0.3 + H / 2, 0).rotation.y = Math.PI / 2;
@@ -503,7 +503,7 @@ export function gasLamp(glows: THREE.Sprite[]): THREE.Group {
 export function wishingWell(): THREE.Group {
   const g = new THREE.Group();
   const ring = put(g, toonMesh(new THREE.CylinderGeometry(0.9, 0.95, 0.9, 16, 1, true), STONE, { outline: 0.025 }), 0, 0.45, 0);
-  (ring.material as THREE.MeshToonMaterial).side = THREE.DoubleSide;
+  (ring.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
   put(g, toonMesh(new THREE.TorusGeometry(0.9, 0.1, 6, 18), STONE_DARK, { outline: 0.012 }), 0, 0.9, 0).rotation.x = Math.PI / 2;
   const water = put(g, new THREE.Mesh(new THREE.CircleGeometry(0.85, 16), new THREE.MeshBasicMaterial({ color: 0x5fd3b0 })), 0, 0.5, 0);
   water.rotation.x = -Math.PI / 2;
@@ -586,7 +586,7 @@ export function archway(): THREE.Group {
 export function fountain(): THREE.Group {
   const g = new THREE.Group();
   const basin = put(g, toonMesh(new THREE.CylinderGeometry(1.6, 1.7, 0.5, 18, 1, true), STONE, { outline: 0.025 }), 0, 0.25, 0);
-  (basin.material as THREE.MeshToonMaterial).side = THREE.DoubleSide;
+  (basin.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
   put(g, toonMesh(new THREE.TorusGeometry(1.6, 0.1, 6, 20), STONE_DARK, { outline: 0.012 }), 0, 0.5, 0).rotation.x = Math.PI / 2;
   const w = put(g, new THREE.Mesh(new THREE.CircleGeometry(1.55, 18), new THREE.MeshBasicMaterial({ color: 0x8fd3f0 })), 0, 0.38, 0);
   w.rotation.x = -Math.PI / 2;
@@ -594,7 +594,7 @@ export function fountain(): THREE.Group {
   const statue = put(g, ghost(0.55, STONE), 0, 1.5, 0);
   // Stone ghost: swap its see-through material for a solid one.
   statue.traverse((o) => {
-    if (o instanceof THREE.Mesh && o.material instanceof THREE.MeshToonMaterial) o.material = toon(STONE);
+    if (o instanceof THREE.Mesh && o.material instanceof THREE.MeshStandardMaterial) o.material = toon(STONE);
     if (o instanceof THREE.Sprite) o.visible = false;
   });
   const spray = live(new THREE.Group());

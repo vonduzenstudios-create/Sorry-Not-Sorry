@@ -346,7 +346,7 @@ class HammerDrop extends Minigame {
     const glow = new THREE.Color(this.solo.character.def.colors.accent);
     for (let c = 0; c < GRID; c++) {
       for (let r = 0; r < GRID; r++) {
-        const mat = this.tiles[c][r].material as THREE.MeshToonMaterial;
+        const mat = this.tiles[c][r].material as THREE.MeshStandardMaterial;
         mat.color.copy(this.tileColors[c][r]);
         if (warn.some(([wc, wr]) => wc === c && wr === r)) mat.color.lerp(red, blink);
         else if (aimed.some(([ac, ar]) => ac === c && ar === r)) mat.color.lerp(glow, 0.45);

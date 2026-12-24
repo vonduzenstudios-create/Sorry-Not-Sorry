@@ -81,8 +81,8 @@ class SnackAttack extends Minigame {
       p.data.stink = 0;
       const basket = new THREE.Group();
       const bowl = toonMesh(new THREE.CylinderGeometry(0.55, 0.38, 0.4, 16, 1, true), 0xd9a066, { outline: 0.03 });
-      bowl.material = (bowl.material as THREE.MeshToonMaterial).clone();
-      (bowl.material as THREE.MeshToonMaterial).side = THREE.DoubleSide;
+      bowl.material = (bowl.material as THREE.MeshStandardMaterial).clone();
+      (bowl.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
       const bottom = toonMesh(new THREE.CircleGeometry(0.38, 16), 0xb07a52, { outline: false });
       bottom.rotation.x = -Math.PI / 2;
       bottom.position.y = -0.19;

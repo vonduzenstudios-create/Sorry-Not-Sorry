@@ -50,7 +50,7 @@ function ghostMesh(accent: number): THREE.Group {
   }
   pts.reverse();
   pts.push(new THREE.Vector2(0.62, 0.55), new THREE.Vector2(0.75, 0.1));
-  const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 24), new THREE.MeshToonMaterial({ color: 0xf4f2ff, emissive: 0x9a90d8, side: THREE.DoubleSide }));
+  const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 24), new THREE.MeshStandardMaterial({ color: 0xf4f2ff, emissive: 0x9a90d8, side: THREE.DoubleSide }));
   g.add(body);
   for (const x of [-0.18, 0.18]) {
     const eye = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshBasicMaterial({ color: Palette.ink }));
@@ -62,7 +62,7 @@ function ghostMesh(accent: number): THREE.Group {
   mouth.scale.set(1, 1.3, 0.5);
   mouth.position.set(0, 1.05, 0.56);
   g.add(mouth);
-  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.07, 8, 24), new THREE.MeshToonMaterial({ color: accent, emissive: accent, emissiveIntensity: 0.3 }));
+  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.07, 8, 24), new THREE.MeshStandardMaterial({ color: accent, emissive: accent, emissiveIntensity: 0.3 }));
   scarf.rotation.x = Math.PI / 2;
   scarf.position.y = 0.8;
   g.add(scarf);

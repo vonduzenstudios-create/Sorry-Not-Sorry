@@ -149,7 +149,7 @@ class MemoryMatch extends Minigame {
   private picks: Card[] = [];
   private cursor = { col: 1, row: 1 };
   private cursorMesh = new THREE.Group();
-  private cursorMat!: THREE.MeshToonMaterial;
+  private cursorMat!: THREE.MeshStandardMaterial;
   private board!: HTMLDivElement;
   private callout!: HTMLDivElement;
   /** CPU's planned card and when it may next step the cursor. */
@@ -198,7 +198,7 @@ class MemoryMatch extends Minigame {
       this.cards.push({ idx, symbol, col, row, pivot, face, flip: 0, up: false, matched: false, owner: null, home });
     });
 
-    this.cursorMat = new THREE.MeshToonMaterial({ color: Palette.coral });
+    this.cursorMat = new THREE.MeshStandardMaterial({ color: Palette.coral });
     for (const [w, d, x, z] of [
       [CARD_W + 0.3, 0.12, 0, (CARD_D + 0.18) / 2],
       [CARD_W + 0.3, 0.12, 0, -(CARD_D + 0.18) / 2],

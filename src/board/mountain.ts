@@ -772,7 +772,7 @@ function updateScenery(t: number): void {
   // Tree lights twinkle in a chase.
   anim.bulbs.forEach((b, i) => {
     const on = Math.sin(t * 3 - i * 0.7) > -0.2;
-    (b.material as THREE.MeshToonMaterial).emissiveIntensity = on ? 2.4 : 0.3;
+    (b.material as THREE.MeshStandardMaterial).emissiveIntensity = on ? 2.4 : 0.3;
   });
   // Chairlift: the loop turns slowly; chairs swing a little.
   const loopU = t * 0.012;

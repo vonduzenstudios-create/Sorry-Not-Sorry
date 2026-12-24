@@ -178,7 +178,7 @@ class FuseFrenzy extends Minigame {
       if (t.gone || Math.hypot(t.x - at.x, t.z - at.z) > CRACK) continue;
       t.hp--;
       if (t.hp <= 0) this.startCrumble(t, 0.6);
-      else (t.mesh.material as THREE.MeshToonMaterial) = toonCracked;
+      else (t.mesh.material as THREE.MeshStandardMaterial) = toonCracked;
     }
   }
 
@@ -376,7 +376,7 @@ class FuseFrenzy extends Minigame {
 /** Shared look for tiles that have taken one hit. */
 const toonCracked = (() => {
   const m = toonMesh(new THREE.BoxGeometry(1, 1, 1), 0xd99a7a, { outline: false });
-  return m.material as THREE.MeshToonMaterial;
+  return m.material as THREE.MeshStandardMaterial;
 })();
 
 export const fuseFrenzy: MinigameDef = {

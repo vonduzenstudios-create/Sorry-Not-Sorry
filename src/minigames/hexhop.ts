@@ -43,7 +43,7 @@ class HexHop extends Minigame {
         const x = HEX * Math.sqrt(3) * (q + r / 2);
         const z = HEX * 1.5 * r;
         const mesh = toonMesh(geo, Palette.cream, { outline: 0.04 });
-        (mesh.material as THREE.MeshToonMaterial) = (mesh.material as THREE.MeshToonMaterial).clone();
+        (mesh.material as THREE.MeshStandardMaterial) = (mesh.material as THREE.MeshStandardMaterial).clone();
         mesh.position.set(x, -0.25, z);
         this.scene.add(mesh);
         this.tiles.push({ mesh, home: mesh.position.clone(), color: 0 });
@@ -68,7 +68,7 @@ class HexHop extends Minigame {
     }
     this.tiles.forEach((t, i) => {
       t.color = order[i];
-      (t.mesh.material as THREE.MeshToonMaterial).color.setHex(COLORS[t.color].hex);
+      (t.mesh.material as THREE.MeshStandardMaterial).color.setHex(COLORS[t.color].hex);
     });
   }
 

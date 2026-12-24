@@ -107,7 +107,9 @@ class MoleBonk extends Minigame {
       p.data.swing = 0;
       p.data.react = 0.25 + this.game.rng.next() * 0.2;
       const mallet = this.makeMallet(p.character.def.colors.accent);
-      p.character.rig.armR.add(mallet);
+      const { handR, armR } = p.character.rig;
+      (handR ?? armR).add(mallet);
+      if (handR) mallet.position.y = 0.36;
       this.mallets.set(p, mallet);
     });
 

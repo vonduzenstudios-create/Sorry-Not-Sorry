@@ -313,7 +313,7 @@ class SwordSpin extends Minigame {
       } else if (left < 1.2 && this.clock > 0) {
         // Shake before it goes so players can get off.
         s.mesh.position.y = -0.31 + Math.sin(this.t * 60) * 0.05;
-        (s.mesh.material as THREE.MeshToonMaterial).color.setHex(Math.sin(this.t * 20) > 0 ? Palette.coral : Palette.rose);
+        (s.mesh.material as THREE.MeshStandardMaterial).color.setHex(Math.sin(this.t * 20) > 0 ? Palette.coral : Palette.rose);
       }
     }
     for (const [p, f] of this.fighters) {

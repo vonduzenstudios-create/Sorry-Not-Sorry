@@ -103,7 +103,7 @@ function layout(): { spaces: Space[]; startId: number } {
 function tumbleweed(): THREE.Mesh {
   const geo = new THREE.IcosahedronGeometry(0.45, 1);
   const m = toonMesh(geo, 0xc7a46b, { outline: 0.02 });
-  (m.material as THREE.MeshToonMaterial).wireframe = true;
+  (m.material as THREE.MeshStandardMaterial).wireframe = true;
   return m;
 }
 

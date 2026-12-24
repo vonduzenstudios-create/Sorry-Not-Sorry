@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { bake } from '../render/bake';
 import { Palette } from '../render/palette';
-import { outline, toon, toonMesh } from '../render/toon';
+import { toon, toonMesh } from '../render/toon';
 import { glowSprite, Smoke, textTexture } from './decor';
 
 /*
@@ -25,62 +25,7 @@ const ROPE = 0x6b4f6e;
 const LAMP = 0xffe38a;
 const LAMP_GLOW = 0x5a4010;
 
-// ------------------------------------------------------------------ baking
-
-/**
- * Merges every opaque, untextured toon mesh under `root` into one mesh per
- * colour (with its ink outline), keeping sprites, textured meshes and the
- * like as they are. Hundreds of little props become a dozen draw calls.
- */
-export function bake(root: THREE.Object3D): THREE.Group {
-  root.updateMatrixWorld(true);
-  const out = new THREE.Group();
-  const buckets = new Map<string, { color: number; emissive: number; side: THREE.Side; outline: number; ink: number; geos: THREE.BufferGeometry[] }>();
-  const keep: THREE.Object3D[] = [];
-  root.traverse((o) => {
-    if (o.name === 'outline') return;
-    if (o instanceof THREE.InstancedMesh) {
-      keep.push(o);
-      return;
-    }
-    const mat = (o as THREE.Mesh).material;
-    if (o instanceof THREE.Mesh && mat instanceof THREE.MeshToonMaterial && !mat.map && !mat.transparent) {
-      const hull = o.children.find((c) => c.name === 'outline') as THREE.Mesh | undefined;
-      const hullMat = hull?.material as THREE.ShaderMaterial | undefined;
-      const thickness = hullMat ? (hullMat.uniforms.thickness.value as number) : 0;
-      const ink = hullMat ? (hullMat.uniforms.color.value as THREE.Color).getHex() : 0;
-      const key = `${mat.color.getHex()}:${mat.emissive.getHex()}:${mat.side}:${thickness}:${ink}`;
-      let b = buckets.get(key);
-      if (!b) {
-        b = { color: mat.color.getHex(), emissive: mat.emissive.getHex(), side: mat.side, outline: thickness, ink, geos: [] };
-        buckets.set(key, b);
-      }
-      let g = o.geometry.clone().applyMatrix4(o.matrixWorld);
-      if (g.index) g = g.toNonIndexed();
-      for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
-      if (!g.attributes.normal) g.computeVertexNormals();
-      b.geos.push(g);
-    } else if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
-      keep.push(o);
-    }
-  });
-  for (const b of buckets.values()) {
-    const geo = mergeGeometries(b.geos);
-    const mesh = new THREE.Mesh(geo, toon(b.color, { emissive: b.emissive }));
-    (mesh.material as THREE.Material).side = b.side;
-    mesh.castShadow = mesh.receiveShadow = true;
-    if (b.outline > 0) outline(mesh, b.outline, b.ink);
-    out.add(mesh);
-  }
-  for (const o of keep) {
-    const c = o.clone(false);
-    const hull = o.children.find((ch) => ch.name === 'outline');
-    if (hull) c.add(hull.clone());
-    o.matrixWorld.decompose(c.position, c.quaternion, c.scale);
-    out.add(c);
-  }
-  return out;
-}
+export { bake };
 
 // ------------------------------------------------------------------ plants
 
@@ -817,7 +762,6 @@ export function hangingSign(text: string, w = 2): THREE.Group {
   ]);
   board.rotation.y = Math.PI / 2;
   board.position.set(0.04, -w * 0.2, 0.75);
-  outline(board, 0.015);
   g.add(arm, board);
   return g;
 }
@@ -950,7 +894,6 @@ export function signpost(labels: [string, number][]): THREE.Group {
     ]);
     arrow.position.set(Math.cos(dir) * 0.55, 1.7 - i * 0.42, -Math.sin(dir) * 0.55);
     arrow.rotation.y = dir;
-    outline(arrow, 0.012);
     g.add(arrow);
   });
   return g;
