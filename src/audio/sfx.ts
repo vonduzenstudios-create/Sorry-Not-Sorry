@@ -1,12 +1,12 @@
 import type { AudioEngine } from './engine';
 import { noteToFreq, playVoice, type Instrument } from './synth';
 
-export type SfxName = 'select' | 'confirm' | 'back' | 'coin' | 'jump' | 'star' | 'dice' | 'boom' | 'join' | 'pop';
+export type SfxName = 'select' | 'confirm' | 'back' | 'coin' | 'jump' | 'star' | 'dice' | 'boom' | 'join' | 'pop' | 'whistle';
 
 type Step = [instrument: Instrument, note: string, offset: number, duration: number, volume: number];
 
 /** Each SFX is a tiny score of synth hits relative to "now". */
-const RECIPES: Record<Exclude<SfxName, 'jump' | 'boom' | 'dice' | 'pop'>, Step[]> = {
+const RECIPES: Record<Exclude<SfxName, 'jump' | 'boom' | 'dice' | 'pop' | 'whistle'>, Step[]> = {
   select: [['square', 'A5', 0, 0.05, 0.25]],
   confirm: [
     ['square', 'C6', 0, 0.06, 0.3],
@@ -93,6 +93,42 @@ export function playSfx(engine: AudioEngine, name: SfxName): void {
     o.connect(og).connect(out);
     o.start(now);
     o.stop(now + 0.14);
+    return;
+  }
+
+  if (name === 'whistle') {
+    // Steam whistle: a breathy three-note chord, one short toot and one long.
+    for (const [offset, length] of [[0, 0.22], [0.32, 0.85]]) {
+      const t = now + offset;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.16, t + 0.05);
+      g.gain.setValueAtTime(0.16, t + length - 0.1);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + length + 0.12);
+      g.connect(out);
+      for (const note of ['D5', 'F5', 'A#5']) {
+        const o = ctx.createOscillator();
+        o.type = 'triangle';
+        const f = noteToFreq(note);
+        o.frequency.setValueAtTime(f * 0.94, t);
+        o.frequency.exponentialRampToValueAtTime(f, t + 0.09);
+        o.frequency.setValueAtTime(f, t + length - 0.08);
+        o.frequency.exponentialRampToValueAtTime(f * 0.9, t + length + 0.12);
+        o.connect(g);
+        o.start(t);
+        o.stop(t + length + 0.14);
+      }
+      const n = ctx.createBufferSource();
+      n.buffer = engine.noise;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 2400;
+      const ng = ctx.createGain();
+      ng.gain.value = 0.5;
+      n.connect(bp).connect(ng).connect(g);
+      n.start(t);
+      n.stop(t + length + 0.14);
+    }
     return;
   }
 
