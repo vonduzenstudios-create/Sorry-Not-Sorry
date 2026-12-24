@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import { lavaTheme } from '../audio/songs/rocketLavaThemes';
-import { Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { addLights, skyDome } from '../render/environment';
 import { face, knockOut, moveAnim, ring, separate, stick } from './common';
+import { Sparks } from './sets/stagecraft';
+import { buildFloor, buildLedges, buildVolcano, type Volcano } from './sets/volcano';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const LEVELS = 44;
@@ -21,7 +20,6 @@ interface Ledge {
   y: number;
   r: number;
   level: number;
-  mesh: THREE.Mesh;
 }
 
 /**
@@ -31,62 +29,39 @@ interface Ledge {
 class LavaRise extends Minigame {
   readonly timeLimit = 50;
   private ledges: Ledge[] = [];
-  private lava!: THREE.Mesh;
+  private set!: Volcano;
+  private sparks = new Sparks(300);
+  private hype = 0.25;
   private lavaY = -1.2;
   private clock = 0;
   private camY = 0;
   private bubbles: THREE.Mesh[] = [];
 
   protected setup(): void {
-    this.scene.add(skyDome(0x3b2450, 0xff9a6a));
-    addLights(this.scene);
-    const glow = new THREE.PointLight(0xff8040, 30, 18, 1.5);
-    glow.name = 'glow';
-    this.scene.add(glow);
-
-    const rock = [Palette.lavender, Palette.peach, Palette.rose];
-    const floor = toonMesh(new THREE.CylinderGeometry(FLOOR, FLOOR, 0.5, 40), 0x9a86c8, { outline: 0.06 });
-    floor.position.y = -0.25;
-    this.scene.add(floor);
-    this.ledges.push({ x: 0, z: 0, y: 0, r: FLOOR, level: 0, mesh: floor });
+    this.set = buildVolcano(this.scene);
+    this.scene.add(this.sparks, buildFloor(FLOOR));
+    this.ledges.push({ x: 0, z: 0, y: 0, r: FLOOR, level: 0 });
 
     // Three ledges per level, rotating around the shaft so every level has
     // a reachable ledge next to one on the level below.
     const rng = this.game.rng;
+    const art: (Ledge & { tint: number })[] = [];
     for (let level = 1; level <= LEVELS; level++) {
       for (let k = 0; k < PER_LEVEL; k++) {
         const a = (k / PER_LEVEL) * Math.PI * 2 + level * 0.55 + rng.range(-0.15, 0.15);
         const dist = rng.range(2.4, 4.2);
         const r = Math.max(0.9, rng.range(1.15, 1.6) - level * 0.008);
-        const mesh = toonMesh(new THREE.CylinderGeometry(r, r * 0.8, 0.4, 14), rock[(level + k) % 3], { outline: 0.04 });
-        const y = level * STEP;
-        mesh.position.set(Math.cos(a) * dist, y - 0.2, Math.sin(a) * dist);
-        this.scene.add(mesh);
-        this.ledges.push({ x: mesh.position.x, z: mesh.position.z, y, r, level, mesh });
+        const ledge = { x: Math.cos(a) * dist, z: Math.sin(a) * dist, y: level * STEP, r, level };
+        this.ledges.push(ledge);
+        art.push({ ...ledge, tint: (level + k) % 3 });
       }
     }
-    // Craggy shaft wall behind the ledges for a sense of height.
-    for (let i = 0; i < 26; i++) {
-      const a = -Math.PI / 2 + (i / 25 - 0.5) * Math.PI * 0.75;
-      const crag = toonMesh(new THREE.DodecahedronGeometry(1.8 + (i % 3) * 0.4, 0), i % 2 ? 0x6e5a99 : 0x7d68aa, { outline: 0.05 });
-      for (let h = 0; h < 6; h++) {
-        const c = h === 0 ? crag : crag.clone();
-        c.position.set(Math.cos(a) * 11, h * 9 + (i % 4) * 2, Math.sin(a) * 9 - 2);
-        c.rotation.set(i, h, i * h);
-        this.scene.add(c);
-      }
-    }
+    this.scene.add(buildLedges(art));
 
-    this.lava = new THREE.Mesh(new THREE.CylinderGeometry(14, 14, 40, 40), new THREE.MeshBasicMaterial({ color: 0xff6a3a }));
-    this.scene.add(this.lava);
-    const crust = new THREE.Mesh(new THREE.CircleGeometry(14, 40), new THREE.MeshBasicMaterial({ color: 0xffa040 }));
-    crust.rotation.x = -Math.PI / 2;
-    crust.position.y = 20.01;
-    this.lava.add(crust);
     for (let i = 0; i < 14; i++) {
-      const b = new THREE.Mesh(new THREE.SphereGeometry(0.3 + (i % 3) * 0.15, 10, 6), new THREE.MeshBasicMaterial({ color: Palette.butter }));
+      const b = this.set.bubble();
       this.bubbles.push(b);
-      this.lava.add(b);
+      this.set.lava.add(b);
     }
 
     ring(this.players, 3.2);
@@ -105,9 +80,7 @@ class LavaRise extends Minigame {
   }
 
   private placeLava(): void {
-    this.lava.position.y = this.lavaY - 20;
-    const glow = this.scene.getObjectByName('glow')!;
-    glow.position.set(0, this.lavaY + 1.5, 2);
+    this.set.lava.position.y = this.lavaY;
   }
 
   private placeCamera(blend: number): void {
@@ -222,6 +195,8 @@ class LavaRise extends Minigame {
       if (c.position.y < this.lavaY + 0.1) {
         knockOut(p, new THREE.Vector3(0, 8, 0));
         c.setExpression('surprised');
+        this.hype = 1;
+        this.sparks.burst(c.position, { count: 60, colors: [0xff5a14, 0xffa032, 0xffe07a], speed: 5, up: 7, life: 1.1, size: 0.17, gravity: 15, glow: 2.2 });
         this.game.audio.play('boom');
       }
     }
@@ -234,12 +209,17 @@ class LavaRise extends Minigame {
   animate(dt: number): void {
     super.animate(dt);
     this.placeCamera(Math.min(1, dt * 3));
+    this.hype += (0.25 - this.hype) * Math.min(1, dt);
+    this.set.tick(this.t, this.camY, this.lavaY, this.hype);
+    this.sparks.tick(dt);
     this.bubbles.forEach((b, i) => {
       const phase = (this.t * (0.6 + (i % 4) * 0.15) + i * 0.37) % 1;
       const a = i * 2.1;
       const r = 2 + (i % 5) * 2;
-      b.position.set(Math.cos(a) * r, 20 + Math.sin(phase * Math.PI) * 0.4 - 0.2, Math.sin(a) * r);
-      b.scale.setScalar(Math.sin(phase * Math.PI) + 0.01);
+      b.position.set(Math.cos(a) * r, -0.1 + phase * 0.12, Math.sin(a) * r);
+      // Swell slowly, then burst.
+      const size = (0.35 + (i % 3) * 0.2) * Math.min(1, phase * 1.6) * (phase > 0.92 ? Math.max(0.01, (1 - phase) * 12) : 1) + 0.001;
+      b.scale.set(size, size * 0.75, size);
     });
     for (const p of this.players) {
       if (p.alive) continue;
