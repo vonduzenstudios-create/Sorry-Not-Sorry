@@ -192,7 +192,7 @@ class KartClash extends Minigame {
     if (n <= 0) {
       p.alive = false;
       p.character.pose = 'sulk';
-      ((kart.body.material as THREE.MeshToonMaterial).color as THREE.Color).lerp(new THREE.Color(0x888899), 0.6);
+      ((kart.body.material as THREE.MeshStandardMaterial).color as THREE.Color).lerp(new THREE.Color(0x888899), 0.6);
       this.game.audio.play('back');
     }
     this.renderScore();

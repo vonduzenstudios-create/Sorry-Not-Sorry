@@ -108,7 +108,7 @@ class GraveyardShift extends Minigame {
     yard.position.y = -0.3;
     this.scene.add(yard);
     // A worn dirt path across the middle.
-    const path = new THREE.Mesh(new THREE.PlaneGeometry(HALF_X * 2 + 3, 1.6), new THREE.MeshToonMaterial({ color: 0xc9b08a }));
+    const path = new THREE.Mesh(new THREE.PlaneGeometry(HALF_X * 2 + 3, 1.6), new THREE.MeshStandardMaterial({ color: 0xc9b08a }));
     path.rotation.x = -Math.PI / 2;
     path.position.y = 0.01;
     this.scene.add(path);

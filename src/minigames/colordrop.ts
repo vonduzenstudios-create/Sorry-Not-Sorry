@@ -53,7 +53,7 @@ class ColorDrop extends Minigame {
     for (let i = 0; i < GRID; i++) {
       for (let j = 0; j < GRID; j++) {
         const mesh = toonMesh(geo, Palette.cream, { outline: 0.04 });
-        mesh.material = (mesh.material as THREE.MeshToonMaterial).clone();
+        mesh.material = (mesh.material as THREE.MeshStandardMaterial).clone();
         mesh.position.set(-HALF + TILE * (i + 0.5), -0.3, -HALF + TILE * (j + 0.5));
         this.scene.add(mesh);
         this.tiles.push({ mesh, home: mesh.position.clone(), color: 0, gone: false });
@@ -67,7 +67,7 @@ class ColorDrop extends Minigame {
     const frame = toonMesh(new THREE.BoxGeometry(3.4, 2, 0.3), Palette.cream, { outline: 0.05 });
     frame.position.set(0, 1.4, -HALF - 1.2);
     this.board = toonMesh(new THREE.BoxGeometry(2.9, 1.5, 0.34), Palette.cream, { outline: false });
-    this.board.material = (this.board.material as THREE.MeshToonMaterial).clone();
+    this.board.material = (this.board.material as THREE.MeshStandardMaterial).clone();
     this.board.position.copy(frame.position);
     this.scene.add(post, frame, this.board);
 
@@ -99,7 +99,7 @@ class ColorDrop extends Minigame {
     }
     tiles.forEach((t, i) => {
       t.color = order[i];
-      (t.mesh.material as THREE.MeshToonMaterial).color.setHex(COLORS[t.color].hex);
+      (t.mesh.material as THREE.MeshStandardMaterial).color.setHex(COLORS[t.color].hex);
     });
   }
 
@@ -185,7 +185,7 @@ class ColorDrop extends Minigame {
     if (this.phaseTime <= 0) this.nextPhase();
     if (this.phase === 'roll') {
       const flick = Math.floor(this.t * (8 + (1 - this.phaseTime) * 6)) % COLORS.length;
-      (this.board.material as THREE.MeshToonMaterial).color.setHex(COLORS[flick].hex);
+      (this.board.material as THREE.MeshStandardMaterial).color.setHex(COLORS[flick].hex);
     } else if (this.phase === 'call') {
       const shake = this.phaseTime < 0.9 ? Math.sin(this.t * 60) * 0.05 : 0;
       for (const t of this.tiles) t.mesh.position.x = t.home.x + (t.color === this.called ? 0 : shake);
@@ -253,7 +253,7 @@ class ColorDrop extends Minigame {
   }
 
   private nextPhase(): void {
-    const mat = this.board.material as THREE.MeshToonMaterial;
+    const mat = this.board.material as THREE.MeshStandardMaterial;
     if (this.phase === 'rise') {
       this.phase = 'roll';
       this.round++;

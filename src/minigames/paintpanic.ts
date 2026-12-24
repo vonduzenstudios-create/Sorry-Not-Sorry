@@ -34,7 +34,7 @@ class PaintPanic extends Minigame {
     const geo = new THREE.BoxGeometry(TILE * 0.94, 0.12, TILE * 0.94);
     for (let r = 0; r < N; r++) {
       for (let c = 0; c < N; c++) {
-        const m = new THREE.Mesh(geo, new THREE.MeshToonMaterial({ color: Palette.cream }));
+        const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: Palette.cream }));
         m.receiveShadow = true;
         m.position.set(-HALF + (c + 0.5) * TILE, -0.05, -HALF + (r + 0.5) * TILE);
         this.scene.add(m);
@@ -182,7 +182,7 @@ class PaintPanic extends Minigame {
       if (this.owner[t] >= 0) this.count[this.owner[t]]--;
       this.owner[t] = i;
       this.count[i]++;
-      (this.tiles[t].material as THREE.MeshToonMaterial).color.setHex(p.character.def.colors.accent);
+      (this.tiles[t].material as THREE.MeshStandardMaterial).color.setHex(p.character.def.colors.accent);
       this.tiles[t].userData.splash = 1;
       changed = true;
     });

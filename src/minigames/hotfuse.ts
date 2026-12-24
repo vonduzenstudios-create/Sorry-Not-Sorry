@@ -249,7 +249,7 @@ class HotFuse extends Minigame {
     // Swells and flashes red faster as it gets close.
     const pulse = Math.sin(this.t * (6 + (1 - left) * 30));
     this.bomb.scale.setScalar(1 + Math.max(0, pulse) * (0.05 + (1 - left) * 0.15));
-    (this.bombBody.material as THREE.MeshToonMaterial).color.setHex(left < 0.35 && pulse > 0 ? Palette.coral : 0x3a3550);
+    (this.bombBody.material as THREE.MeshStandardMaterial).color.setHex(left < 0.35 && pulse > 0 ? Palette.coral : 0x3a3550);
     this.spark.scale.setScalar(0.8 + Math.abs(Math.sin(this.t * 40)) * 0.6);
   }
 

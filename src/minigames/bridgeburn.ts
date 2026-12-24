@@ -359,7 +359,7 @@ class BridgeBurn extends Minigame {
     for (const row of this.planks) {
       for (const pl of row) {
         const m = pl.mesh;
-        const mat = m.material as THREE.MeshToonMaterial;
+        const mat = m.material as THREE.MeshStandardMaterial;
         if (pl.phase === 'ok') {
           m.visible = true;
           m.position.y += (-0.1 - m.position.y) * Math.min(1, dt * 8);

@@ -29,7 +29,7 @@ For local testing you can run your own broker (`npx peer --port 9000`) and add `
 
 ## Items
 
-You carry one item at a time. Get them from purple **?** spaces or the yellow shop space, and use them before you roll.
+You carry one item at a time. Get them from purple gift spaces or the yellow shop space, and use them before you roll.
 
 | Item | Price | Effect |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ You carry one item at a time. Get them from purple **?** spaces or the yellow sh
 
 Everyone starts with 10 HP on the board. The last five items above deal damage. A player who drops to 0 HP is knocked out: half their coins (rounded up) spill onto spaces within 2 steps of where they fell, and they respawn at the start with full HP. Any other player who walks past or lands on a spilled pile scoops it up; you can't loot your own coins. Snap Traps and spilled coins trigger on every space you pass, not just where you stop.
 
-Orange **X** spaces start a battle: everyone pays into a pot and the minigame winners split it. In the last 5 turns blue and red spaces count double. At the end, three bonus stars go to the top minigame earner, the richest moment and the most **!** spaces.
+Orange bolt spaces start a battle: everyone pays into a pot and the minigame winners split it. In the last 5 turns blue and red spaces count double. At the end, three bonus stars go to the top minigame earner, the richest moment and the most green spark spaces.
 
 ## Minigames
 
@@ -69,6 +69,8 @@ Before each minigame a preview screen shows its rules and controls, with a pract
 - `?debug=board&turns=10&board=western`: board game with four CPUs (`pirate`, `western` or `space`)
 - `?debug=minigame&id=bumper&play=1`: loop one minigame (`play=1` gives you seat 1, `duel=1` plays it one on one)
 - `?debug=ending`: results screen with sample numbers
+- `?debug=model&id=rex`: turntable for one model (any character id, or `star`, `coin`, `grudge`, `gate`, `spaces`...)
+- `?quality=low|medium|high|ultra`: pin the graphics quality (it adapts by itself otherwise)
 - `?speed=4`: run the game faster
 
 ## Layout
@@ -76,7 +78,7 @@ Before each minigame a preview screen shows its rules and controls, with a pract
 ```
 src/
   core/     game loop, scene manager, seeded RNG
-  render/   renderer, toon materials + outlines, palette, procedural props
+  render/   renderer, post effects, physically based surfaces, sculpting toolkit, shared props
   input/    keyboard + gamepad unified as Controllers
   audio/    WebAudio synth voices, SFX recipes, step sequencer, songs
   board/    board graph, spaces, dice, items, HUD, the Grudge

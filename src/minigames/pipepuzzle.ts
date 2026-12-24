@@ -76,7 +76,7 @@ interface Puzzle {
 
 interface Tile {
   group: THREE.Group;
-  mat: THREE.MeshToonMaterial;
+  mat: THREE.MeshStandardMaterial;
   mask: number;
   turns: number;
 }
@@ -219,7 +219,7 @@ class PipePuzzle extends Minigame {
       outlet.rotation.z = Math.PI / 2;
       outlet.scale.y = 0.8;
       outlet.material = (outlet.material as THREE.Material).clone();
-      (outlet.material as THREE.MeshToonMaterial).color.setHex(PIPE);
+      (outlet.material as THREE.MeshStandardMaterial).color.setHex(PIPE);
       outlet.position.set(x + (COLS / 2) * TILE + 0.25, 0.3, outZ);
       const glass = toonMesh(new THREE.CylinderGeometry(0.55, 0.55, 2, 20, 1, true), 0xe8f6ff, { outline: false, transparent: true, opacity: 0.45 });
       const rim = toonMesh(new THREE.TorusGeometry(0.55, 0.05, 6, 24), this.teamColors[t], { outline: false });
@@ -282,7 +282,7 @@ class PipePuzzle extends Minigame {
         const base = toonMesh(new THREE.BoxGeometry(TILE * 0.92, 0.16, TILE * 0.92), Palette.cream, { outline: 0.02 });
         base.position.y = 0.08;
         group.add(base);
-        const mat = new THREE.MeshToonMaterial({ color: PIPE });
+        const mat = new THREE.MeshStandardMaterial({ color: PIPE });
         const hub = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 8), mat);
         hub.position.y = 0.3;
         group.add(hub);

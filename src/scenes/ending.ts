@@ -44,7 +44,7 @@ const BONUSES: Bonus[] = [
   },
   {
     name: 'Happening Star',
-    why: 'for landing on the most ! spaces',
+    why: 'for landing on the most spark spaces',
     value: (p) => p.stats.happenings,
     label: (n) => `${n} × !`,
   },
@@ -298,7 +298,7 @@ export class EndingScene implements Scene {
     // Stats card replaces the little name cards.
     for (const card of this.cards) card.remove();
     const panel = this.game.ui.add('end-stats panel');
-    const head = ['', '★', '●', 'Minigame ●', 'Minigames won', 'Peak ●', '! spaces', 'Items used'];
+    const head = ['', '★', '●', 'Minigame ●', 'Minigames won', 'Peak ●', 'Spark spaces', 'Items used'];
     panel.innerHTML =
       `<table><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr>` +
       order

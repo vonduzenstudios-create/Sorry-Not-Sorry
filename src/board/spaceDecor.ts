@@ -272,7 +272,7 @@ export function greenhouse(): THREE.Group {
     stem.position.set(x, 0.5 + h / 2, z);
     stem.rotation.z = x * 0.06;
     const bulb = toonMesh(bulbGeo, c, { emissive: c, outline: 0.015 });
-    (bulb.material as THREE.MeshToonMaterial).emissiveIntensity = 0.35;
+    (bulb.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.35;
     bulb.position.set(x + Math.sin(x * 0.06) * -h * 0.5 * 0, 0.5 + h + 0.15, z);
     bulb.scale.setScalar(0.8 + h * 0.2);
     plants.add(stem, bulb);
@@ -666,7 +666,7 @@ export function planter(): THREE.Group {
     const stem = toonMesh(new THREE.CylinderGeometry(0.04, 0.05, h, 5), Palette.green, { outline: false });
     stem.position.set(Math.cos(a) * 0.3, 0.6 + h / 2, Math.sin(a) * 0.3);
     const bulb = toonMesh(new THREE.SphereGeometry(0.16, 8, 6), colors[i], { emissive: colors[i], outline: 0.01 });
-    (bulb.material as THREE.MeshToonMaterial).emissiveIntensity = 0.35;
+    (bulb.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.35;
     bulb.position.set(Math.cos(a) * 0.3, 0.6 + h + 0.1, Math.sin(a) * 0.3);
     g.add(stem, bulb);
   }

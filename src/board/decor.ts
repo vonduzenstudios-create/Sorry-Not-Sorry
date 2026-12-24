@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { Palette } from '../render/palette';
-import { toon, toonMesh } from '../render/toon';
+import { cachedModel, Model } from '../render/model';
+import { ball, blend, carve, ellipsoid, limb } from '../render/sculpt';
+import { toon } from '../render/toon';
 import type { Space } from './types';
 
 /*
@@ -83,21 +85,38 @@ export interface Bird {
 
 export function bird(body: number, wing: number = body, beak: number = Palette.yellow): Bird {
   const group = new THREE.Group();
-  const torso = toonMesh(new THREE.SphereGeometry(0.28, 12, 8), body, { outline: 0.02 });
-  torso.scale.set(1, 0.8, 1.6);
-  const head = toonMesh(new THREE.SphereGeometry(0.18, 10, 8), body, { outline: 0.02 });
-  head.position.set(0, 0.12, 0.42);
-  const bill = toonMesh(new THREE.ConeGeometry(0.06, 0.2, 6), beak, { outline: 0.01 });
-  bill.rotation.x = Math.PI / 2;
-  bill.position.set(0, 0.1, 0.62);
-  group.add(torso, head, bill);
+  group.add(
+    cachedModel(`bird:${body}:${wing}:${beak}`, () => {
+      const m = new Model();
+      const tail = blend(0.03, ...[-1, 0, 1].map((i) => limb([i * 0.03, 0.02, -0.36], [i * 0.11, 0.03, -0.72], 0.05, 0.035)));
+      const form = blend(0.1, ellipsoid([0, 0, 0], [0.24, 0.21, 0.4]), ellipsoid([0, 0.15, 0.4], [0.165, 0.16, 0.17]), tail);
+      m.sculpt(form, body, { cell: 0.035, min: [-0.32, -0.28, -0.82], max: [0.32, 0.36, 0.62], finish: 'fur' });
+      m.add(new THREE.ConeGeometry(0.055, 0.2, 18), beak, { at: [0, 0.13, 0.63], rot: [Math.PI / 2 + 0.12, 0, 0], roughness: 0.35 });
+      m.pair(new THREE.SphereGeometry(0.03, 14, 10), 0x1d1826, { at: [0.115, 0.2, 0.48], roughness: 0.1 });
+      m.pair(new THREE.CapsuleGeometry(0.016, 0.16, 4, 8), beak, { at: [0.08, -0.17, -0.22], rot: [1.2, 0, 0] });
+      return m;
+    }),
+  );
   const wings: THREE.Object3D[] = [];
   for (const side of [-1, 1]) {
     const pivot = new THREE.Group();
-    pivot.position.set(side * 0.18, 0.08, 0);
-    const w = toonMesh(new THREE.BoxGeometry(0.8, 0.04, 0.34), wing, { outline: 0.012 });
-    w.position.x = side * 0.4;
-    pivot.add(w);
+    pivot.position.set(side * 0.16, 0.08, 0);
+    // Arm of the wing plus a fan of flight feathers.
+    pivot.add(
+      cachedModel(`wing:${side}:${wing}`, () => {
+        const m = new Model();
+        const tip = new THREE.Color(wing).multiplyScalar(0.6);
+        for (let i = 0; i < 7; i++) {
+          const k = i / 6;
+          m.add(new THREE.SphereGeometry(0.5, 16, 10), wing, {
+            at: [side * (0.16 + k * 0.52), -k * 0.01, -0.1 + k * 0.04], rot: [0, side * (0.15 + k * 0.75), 0], scale: [0.16, 0.035, 0.5 - k * 0.1], finish: 'fur',
+            paint: (c, _x, _y, z) => void c.lerp(tip, THREE.MathUtils.smoothstep(-z, 0.1, 0.5) * 0.7),
+          });
+        }
+        m.add(new THREE.CapsuleGeometry(0.055, 0.58, 6, 16), wing, { at: [side * 0.33, 0.012, 0.09], rot: [0, side * 0.1, Math.PI / 2], finish: 'fur' });
+        return m;
+      }),
+    );
     pivot.userData.side = side;
     group.add(pivot);
     wings.push(pivot);
@@ -149,7 +168,7 @@ export class Smoke {
       const k = (t * this.rate + (p.userData.offset as number)) % 1;
       p.position.set(this.drift.x * k * this.rise, k * this.rise, this.drift.z * k * this.rise);
       p.scale.setScalar(this.size * (0.4 + k * 1.2));
-      (p.material as THREE.MeshToonMaterial).opacity = Math.min(1, (1 - k) * 1.6) * 0.85;
+      (p.material as THREE.MeshStandardMaterial).opacity = Math.min(1, (1 - k) * 1.6) * 0.85;
     }
   }
 }
@@ -157,17 +176,26 @@ export class Smoke {
 /** Sideways-scuttling little crab. */
 export function crab(color: number = Palette.coral): THREE.Group {
   const c = new THREE.Group();
-  const body = toonMesh(new THREE.SphereGeometry(0.22, 12, 8), color, { outline: 0.015 });
-  body.scale.set(1.3, 0.6, 1);
-  body.position.y = 0.14;
-  c.add(body);
-  for (const side of [-1, 1]) {
-    const claw = toonMesh(new THREE.SphereGeometry(0.09, 8, 6), color, { outline: 0.012 });
-    claw.position.set(side * 0.3, 0.2, 0.16);
-    const eye = toonMesh(new THREE.SphereGeometry(0.045, 8, 6), 0xffffff, { outline: 0.01 });
-    eye.position.set(side * 0.07, 0.3, 0.14);
-    c.add(claw, eye);
-  }
+  c.add(
+    cachedModel(`crab:${color}`, () => {
+      const m = new Model();
+      const pale = new THREE.Color(0xffe2c4);
+      const shell = blend(0.05, ellipsoid([0, 0.17, 0], [0.29, 0.13, 0.21]), ...[-0.2, -0.07, 0.07, 0.2].map((x) => ball(x, 0.2, 0.16 - Math.abs(x) * 0.25, 0.04)));
+      m.sculpt(shell, color, { cell: 0.026, min: [-0.36, 0, -0.27], max: [0.36, 0.34, 0.28], finish: 'stone', roughness: 0.4, paint: (k, _x, y) => void k.lerp(pale, 1 - THREE.MathUtils.smoothstep(y, 0.07, 0.16)) });
+      for (const s of [-1, 1]) {
+        const claw = carve(0.02, blend(0.03, limb([s * 0.25, 0.17, 0.1], [s * 0.38, 0.22, 0.2], 0.036, 0.04), ellipsoid([s * 0.42, 0.28, 0.27], [0.085, 0.11, 0.075])), limb([s * 0.4, 0.31, 0.3], [s * 0.4, 0.44, 0.36], 0.018, 0.045));
+        m.sculpt(claw, color, { cell: 0.02, min: [s > 0 ? 0.18 : -0.54, 0.1, 0.02], max: [s > 0 ? 0.54 : -0.18, 0.42, 0.4], roughness: 0.35 });
+        for (let i = 0; i < 3; i++) {
+          m.add(new THREE.CapsuleGeometry(0.02, 0.13, 4, 10), color, { at: [s * 0.32, 0.13, -0.02 - i * 0.08], rot: [0, 0, s * 1.1] });
+          m.add(new THREE.ConeGeometry(0.019, 0.14, 10), color, { at: [s * 0.41, 0.07, -0.02 - i * 0.08], rot: [Math.PI, 0, s * 0.3] });
+        }
+        m.add(new THREE.CapsuleGeometry(0.014, 0.09, 4, 10), color, { at: [s * 0.075, 0.32, 0.13] });
+        m.add(new THREE.SphereGeometry(0.052, 20, 14), 0xffffff, { at: [s * 0.075, 0.4, 0.135], roughness: 0.12 });
+        m.add(new THREE.SphereGeometry(0.028, 16, 12), 0x1d1826, { at: [s * 0.072, 0.403, 0.176], scale: [1, 1.2, 0.6], roughness: 0.1 });
+      }
+      return m;
+    }),
+  );
   return c;
 }
 

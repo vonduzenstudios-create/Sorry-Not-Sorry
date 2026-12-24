@@ -5,6 +5,7 @@ import { BoardScene } from './scenes/board';
 import { EndingScene } from './scenes/ending';
 import { LobbyScene } from './scenes/lobby';
 import { MinigameTestScene } from './scenes/minigameTest';
+import { ModelViewerScene } from './scenes/modelViewer';
 import { TitleScene } from './scenes/title';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -16,7 +17,7 @@ const game = new Game(canvas, ui);
 // Dev aids: `?debug=board` jumps into a board game with four CPUs,
 // `?debug=minigame&id=<id>` loops a single minigame, `?debug=ending` shows
 // the results with made-up numbers. `&turns=N` and `&board=western|space`
-// tweak a debug board game; `&cast=wisp,bolt` picks who plays in any of them.
+// tweak a debug board game, `?debug=model&id=rex` is a turntable; `&cast=wisp,bolt` picks who plays in any of them.
 const params = new URLSearchParams(location.search);
 const debug = params.get('debug');
 if (debug === 'board') {
@@ -41,6 +42,8 @@ if (debug === 'board') {
   game.scenes.go(new LobbyScene('guest', params.get('join')!));
 } else if (debug === 'minigame') {
   game.scenes.go(new MinigameTestScene());
+} else if (debug === 'model') {
+  game.scenes.go(new ModelViewerScene());
 } else {
   game.scenes.go(new TitleScene());
 }

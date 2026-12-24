@@ -189,7 +189,7 @@ class BalloonBounce extends Minigame {
     pl.mesh.visible = false;
     pl.knot.visible = false;
     pl.respawn = this.clock < NO_RESPAWN_AFTER ? 1.2 + this.game.rng.next() * 1.2 : -1;
-    this.burst(pl.mesh.position, (pl.mesh.material as THREE.MeshToonMaterial).color.getHex(), 10);
+    this.burst(pl.mesh.position, (pl.mesh.material as THREE.MeshStandardMaterial).color.getHex(), 10);
     this.game.audio.play('pop');
   }
 

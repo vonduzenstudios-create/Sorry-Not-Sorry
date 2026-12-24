@@ -83,7 +83,7 @@ class SpikeRoller extends Minigame {
   private clock = 0;
   private nextWave = 1.2;
   private waves = 0;
-  private spikeMat = new THREE.MeshToonMaterial({ color: 0xe8e8f0 });
+  private spikeMat = new THREE.MeshStandardMaterial({ color: 0xe8e8f0 });
 
   protected setup(): void {
     arenaBasics(this.scene, [0x9fd8ff, 0xffeccc], 0x7cc0a0, -10);

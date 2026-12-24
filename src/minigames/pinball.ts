@@ -120,7 +120,7 @@ class PinballPanic extends Minigame {
     const bed = toonMesh(new THREE.BoxGeometry(HW * 2 + 1, 1, HL * 2 + 1.5), Palette.violet, { outline: 0.08 });
     bed.position.set(0, -0.5, 0.4);
     this.scene.add(bed);
-    const felt = new THREE.Mesh(new THREE.PlaneGeometry(HW * 2, HL * 2), new THREE.MeshToonMaterial({ color: 0x3d3470 }));
+    const felt = new THREE.Mesh(new THREE.PlaneGeometry(HW * 2, HL * 2), new THREE.MeshStandardMaterial({ color: 0x3d3470 }));
     felt.rotation.x = -Math.PI / 2;
     felt.position.y = 0.01;
     felt.receiveShadow = true;
@@ -224,7 +224,7 @@ class PinballPanic extends Minigame {
 
   private paintBumpers(): void {
     this.bumpers.forEach((g, i) => {
-      const mat = (g.userData.cap as THREE.Mesh).material as THREE.MeshToonMaterial;
+      const mat = (g.userData.cap as THREE.Mesh).material as THREE.MeshStandardMaterial;
       mat.color.setHex(i === this.gold ? Palette.yellow : Palette.rose);
     });
   }

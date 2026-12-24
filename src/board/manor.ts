@@ -592,7 +592,7 @@ function updateScenery(t: number): void {
   anim.pumpkinGlows.forEach((g, i) => g.scale.setScalar(1.3 + Math.sin(t * 7 + i * 1.7) * 0.12 + Math.sin(t * 17 + i) * 0.06));
   // Windows: one lights up and dims as if someone walks past with a candle.
   anim.windows.forEach((w, i) => {
-    const m = w.material as THREE.MeshToonMaterial;
+    const m = w.material as THREE.MeshStandardMaterial;
     const k = Math.max(0, Math.sin(t * 0.6 + i * 1.3));
     m.emissive.setRGB(0.5 * (0.6 + k * 0.4), 0.38 * (0.6 + k * 0.4), 0.08);
   });

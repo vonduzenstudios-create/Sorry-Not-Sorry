@@ -182,7 +182,7 @@ class HoverRace extends Minigame {
 
     // Striped curbs on both edges.
     const curbGeo = new THREE.BoxGeometry(0.32, 0.22, 0.5);
-    const curbs = new THREE.InstancedMesh(curbGeo, new THREE.MeshToonMaterial(), SAMPLES * 2);
+    const curbs = new THREE.InstancedMesh(curbGeo, new THREE.MeshStandardMaterial(), SAMPLES * 2);
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
@@ -468,7 +468,7 @@ class HoverRace extends Minigame {
       p.character.position.y = RIDE_Y + bob;
     }
     const pulse = 0.5 + 0.5 * Math.sin(this.t * 8);
-    for (const pad of this.pads) (pad.material as THREE.MeshToonMaterial).emissive.setRGB(0.5 * pulse, 0.38 * pulse, 0.05);
+    for (const pad of this.pads) (pad.material as THREE.MeshStandardMaterial).emissive.setRGB(0.5 * pulse, 0.38 * pulse, 0.05);
   }
 
   protected standing(p: MinigamePlayer): number | number[] {
