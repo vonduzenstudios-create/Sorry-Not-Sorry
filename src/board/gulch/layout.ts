@@ -139,7 +139,8 @@ const LINKS: [NodeName, NodeName, XZ[], string][] = [
   ['mine', 'streetWest', [[-26.4, -10.4], [-20.5, -14.1], [-14, -13.8], [-9, -10.9]], 'B* I B V B* H R B'],
   // Locked: under the crossing gate and in through the mine yard.
   ['gateWest', 'crossW', [], ''],
-  ['crossW', 'westLobe', [], 'B* R'],
+  // No star back here: only a key gets in, so most players could never reach it.
+  ['crossW', 'westLobe', [], 'B R'],
 ];
 
 const LOCKED: NodeName = 'crossW';

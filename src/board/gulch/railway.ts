@@ -401,7 +401,7 @@ export const TRAIN_NOSE = 5.6;
 export class Train {
   readonly group = new THREE.Group();
   readonly smoke = new Plume({ count: 12, size: 0.75, rise: 3.4, rate: 0.42, color: 0xf6efe8, drift: [0.35, 0, 0.1] });
-  /** Where a passenger stands: the coach's front platform. */
+  /** Where a passenger stands: on top of the coal, where everyone can see who paid. */
   readonly seat = new THREE.Vector3();
   private cars: { obj: THREE.Group; back: number }[] = [];
   private wheels: { mesh: THREE.InstancedMesh; r: number; list: { car: number; x: number; z: number }[] }[] = [];
@@ -448,7 +448,7 @@ export class Train {
     }
     const loco = this.cars[0].obj;
     this.smoke.group.position.set(1.36, RAIL_TOP + 2.65, 0).applyMatrix4(loco.matrix);
-    this.seat.set(1.72, RAIL_TOP + 0.6, 0).applyMatrix4(this.cars[2].obj.matrix);
+    this.seat.set(0, RAIL_TOP + 1.12, 0).applyMatrix4(this.cars[1].obj.matrix);
   }
 
   update(t: number): void {

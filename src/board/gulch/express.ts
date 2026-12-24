@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { BoardPlayer } from '../../scenes/board';
 import type { BoardContext, BoardRules } from '../types';
+import { distance } from '../graph';
 import { CROSSINGS, STATIONS, trackPoint, trackYaw, wrap, type Trail } from './layout';
 import { TRAIN_NOSE, type Train } from './railway';
 
@@ -13,7 +14,8 @@ import { TRAIN_NOSE, type Train } from './railway';
 
 export const FARE = 5;
 const TOLL = 3;
-const WORTH_IT = 7;
+/** Spaces a ticket has to save before a CPU buys one. */
+const WORTH_IT = 4;
 
 /** What the rules move about on the board. */
 export interface Stage {
@@ -102,8 +104,9 @@ export function expressRules(ctx: BoardContext, trail: Trail, stage: Stage): Boa
   const cpuTicket = (p: BoardPlayer): number | null => {
     const star = ctx.starSpace();
     if (star < 0) return null;
-    const best = others().reduce((a, b) => (ctx.distance(spaceOf(b), star) < ctx.distance(spaceOf(a), star) ? b : a));
-    const saved = ctx.distance(p.spaceId, star) - ctx.distance(spaceOf(best), star);
+    const toStar = (from: number) => distance(ctx.spaces, from, star, p.item === 'key');
+    const best = others().reduce((a, b) => (toStar(spaceOf(b)) < toStar(spaceOf(a)) ? b : a));
+    const saved = toStar(p.spaceId) - toStar(spaceOf(best));
     // Not worth a ticket if it leaves too little for the star it's chasing.
     const keen = p.coins - FARE >= 20 ? WORTH_IT : WORTH_IT * 2;
     return saved >= keen ? best : null;
