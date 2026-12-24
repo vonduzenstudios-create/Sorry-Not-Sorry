@@ -179,6 +179,8 @@ function golem(): THREE.Mesh {
     });
     m.pair(new THREE.SphereGeometry(0.115, 20, 14), 0xffd25a, { at: [0.33, 3.36, 0.76], glow: 1.6 });
     m.pair(new THREE.SphereGeometry(0.055, 14, 10), EYE, { at: [0.32, 3.36, 0.855] });
+    const grin = new THREE.CatmullRomCurve3([[-0.44, 3.13, 0.765], [-0.24, 2.99, 0.8], [0, 2.95, 0.805], [0.24, 2.99, 0.8], [0.44, 3.13, 0.765]].map((v) => new THREE.Vector3(...v)));
+    m.add(new THREE.TubeGeometry(grin, 32, 0.055, 10), 0x232a40, { roughness: 0.9 });
     // Wig of turf with daisies and a sapling.
     const turf = ellipsoid([0, 3.9, -0.04], [0.8, 0.24, 0.68]);
     m.sculpt(turf, 0x4c9336, { cell: 0.07, min: [-0.9, 3.6, -0.8], max: [0.9, 4.2, 0.75], finish: 'foliage' });

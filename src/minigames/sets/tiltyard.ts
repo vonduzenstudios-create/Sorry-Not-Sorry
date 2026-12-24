@@ -249,7 +249,7 @@ export function buildTiltyard(scene: THREE.Scene, radius: number): Tiltyard {
   scene.add(paintedDisc(radius + 0.7, sand(radius + 0.7), { finish: 'earth', roughness: 0.95 }, 0));
   scene.add(cachedModel(`tilt:curb:${radius}`, () => {
     const m = new Model();
-    m.add(turned([[radius + 0.68, -0.02], [radius + 1.15, -0.08], [radius + 1.6, -0.34]], 96), 0x9c6d3c, { finish: 'earth' });
+    m.add(turned([[radius + 1.6, -0.34], [radius + 1.15, -0.08], [radius + 0.68, -0.02]], 96), 0x9c6d3c, { finish: 'earth' });
     const r = seeded(31);
     for (let i = 0; i < 60; i++) {
       const a = (i / 60) * Math.PI * 2;

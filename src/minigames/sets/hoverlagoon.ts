@@ -149,7 +149,7 @@ function hut(roof: number, wall: number): THREE.Mesh {
     m.add(new THREE.CylinderGeometry(1.05, 1.1, 0.18, 36), 0xa06a40, { at: [0, 0.1, 0], finish: 'wood' });
     m.add(new THREE.CylinderGeometry(0.78, 0.82, 1.1, 36), wall, { at: [0, 0.72, 0], finish: 'plaster' });
     const straw = new THREE.Color(roof).multiplyScalar(0.6);
-    for (let i = 0; i < 4; i++) m.add(turned([[0, 0.45], [1.22 - i * 0.29, 0], [1.16 - i * 0.29, -0.06], [0, 0.3]], 40), roof, { at: [0, 1.22 + i * 0.32, 0], finish: 'fur', paint: (c, x, _y, z) => void c.lerp(straw, 0.35 + 0.35 * Math.sin(Math.atan2(z, x) * 32)) });
+    for (let i = 0; i < 4; i++) m.add(turned([[0, 0.3], [1.16 - i * 0.29, -0.06], [1.22 - i * 0.29, 0], [0, 0.45]], 40), roof, { at: [0, 1.22 + i * 0.32, 0], finish: 'fur', paint: (c, x, _y, z) => void c.lerp(straw, 0.35 + 0.35 * Math.sin(Math.atan2(z, x) * 32)) });
     m.add(new THREE.SphereGeometry(0.13, 16, 10), 0xffc53d, { at: [0, 2.66, 0], finish: 'metal' });
     m.add(new THREE.BoxGeometry(0.44, 0.74, 0.12), 0x5a3a78, { at: [0, 0.55, 0.77], finish: 'wood' });
     for (const s of [-1, 1]) m.add(new THREE.SphereGeometry(0.16, 20, 12), 0xffe08a, { at: [s * 0.55, 0.85, 0.58], scale: [1, 1, 0.4], rot: [0, s * 0.75, 0], glow: 1 });

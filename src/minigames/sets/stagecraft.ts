@@ -243,7 +243,7 @@ export function sea(size: number, y: number, o: LiquidOptions): Liquid {
 export interface Placement {
   at: V3;
   /** Yaw, or a full rotation. */
-  rot?: number | V3;
+  rot?: number | V3 | THREE.Euler;
   scale?: number | V3;
   color?: number;
 }
@@ -260,8 +260,9 @@ export function repeat(model: THREE.Mesh, items: Placement[], shadow = true): TH
   const mesh = new THREE.InstancedMesh(model.geometry, mixedSurface(), items.length);
   items.forEach((it, i) => {
     const r = it.rot ?? 0;
-    if (typeof r === 'number') _e.set(0, r, 0);
-    else _e.set(r[0], r[1], r[2]);
+    if (r instanceof THREE.Euler) _e.copy(r);
+    else if (typeof r === 'number') _e.set(0, r, 0, 'XYZ');
+    else _e.set(r[0], r[1], r[2], 'XYZ');
     const s = it.scale ?? 1;
     if (typeof s === 'number') _s.setScalar(s);
     else _s.set(s[0], s[1], s[2]);
@@ -494,7 +495,7 @@ export class Crowd extends THREE.InstancedMesh {
       const hop = Math.max(0, beat) * (0.04 + hype * 0.22);
       const size = (typeof s.scale === 'number' ? s.scale : 1) * (0.92 + ((i * 7) % 5) * 0.04);
       const squash = 1 + beat * 0.05;
-      _e.set(0, typeof s.rot === 'number' ? s.rot : 0, Math.sin(t * 2.3 + i) * 0.08);
+      _e.set(0, typeof s.rot === 'number' ? s.rot : 0, Math.sin(t * 2.3 + i) * 0.08, 'XYZ');
       this.setMatrixAt(i, _m.compose(_p.set(s.at[0], s.at[1] + hop, s.at[2]), _q.setFromEuler(_e), _s.set(size / squash, size * squash, size / squash)));
     });
     this.instanceMatrix.needsUpdate = true;
