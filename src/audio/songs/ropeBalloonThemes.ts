@@ -1,100 +1,80 @@
-import type { Song } from '../sequencer';
+import { arrange } from '../compose/arrange';
+import { styles } from '../compose/styles';
 
 /** Themes for Jump Rope Jam and Balloon Bounce. */
 
-const repeat = (bar: string, n: number) => Array(n).fill(bar).join(' ');
-
-/** Jump Rope Jam: playground skip-along in G, bouncy and quick. */
-export const jumpRopeTheme: Song = {
+/** Jump Rope Jam: a skipping G major playground tune with a chiming bell lead. */
+export const jumpRopeTheme = arrange({
   name: 'Jump Rope Jam',
   bpm: 150,
-  stepsPerBeat: 4,
-  tracks: [
-    {
-      instrument: 'square',
-      volume: 0.16,
-      pattern: [
-        'G5 . . D5 G5 . B5 . A5 . G5 . E5 . D5 .',
-        'E5 . . C5 E5 . G5 . F#5 . E5 . D5 . . .',
-        'G5 . . D5 G5 . B5 . D6 . B5 . A5 . G5 .',
-        'A5 . F#5 . D5 . E5 . G5 - - - . . . .',
-      ].join(' '),
+  key: 'G major',
+  style: { ...styles.chip, lead: { instrument: 'bell', volume: 0.4, reverb: 0.25 }, double: { instrument: 'pulse', volume: 0.12, octave: -1, pan: 0.3 } },
+  intro: 'G D',
+  form: 'ABAB',
+  sections: {
+    A: {
+      chords: 'G Em C D G Em C,D G',
+      melody: [
+        'G5 - B5 - D6 - B5 -',
+        'E5 - G5 - B5 - - -',
+        'C6 - B5 - G5 - E5 -',
+        'D5 - F#5 - A5 - - -',
+        'G5 - B5 - D6 - G6 -',
+        'E6 - D6 - B5 - G5 -',
+        'E5 - G5 - F#5 - A5 -',
+        'G5 - - - . . . .',
+      ].join(' | '),
     },
-    {
-      instrument: 'bass',
-      volume: 0.42,
-      pattern: [
-        'G2 . . . D3 . . . G2 . . . D3 . . .',
-        'C2 . . . G2 . . . C2 . . . G2 . . .',
-        'G2 . . . D3 . . . E2 . . . B2 . . .',
-        'D2 . . . A2 . . . G2 . D2 . G2 . . .',
-      ].join(' '),
+    B: {
+      chords: 'C D Bm Em C D G G',
+      melody: [
+        'E6 - - - C6 - G5 -',
+        'D6 - - - A5 - F#5 -',
+        'D6 - - - B5 - F#5 -',
+        'E5 - G5 - B5 - - -',
+        'C6 - - - E6 - C6 -',
+        'A5 - - - D6 - A5 -',
+        'B5 - D6 - G6 - D6 -',
+        'B5 - - - G5 - D5 -',
+      ].join(' | '),
     },
-    {
-      instrument: 'pluck',
-      volume: 0.14,
-      pattern: [
-        '. . B4 . . . B4 . . . B4 . . . B4 .',
-        '. . G4 . . . G4 . . . G4 . . . G4 .',
-        '. . B4 . . . B4 . . . G4 . . . G4 .',
-        '. . F#4 . . . F#4 . . . B4 . . . . .',
-      ].join(' '),
-    },
-    { instrument: 'kick', volume: 0.6, pattern: repeat('x . . . x . . . x . . . x . . .', 4) },
-    { instrument: 'snare', volume: 0.2, pattern: repeat('. . . . x . . . . . . . x . . x', 4) },
-    { instrument: 'hat', volume: 0.1, pattern: repeat('. . x . . . x . . . x . . . x .', 4) },
-  ],
-};
+  },
+});
 
-/** Balloon Bounce: floaty boing-boing waltz in Eb with a bell lead. */
-export const balloonTheme: Song = {
+/** Balloon Bounce: a floaty Eb waltz with a bouncing kalimba. */
+export const balloonTheme = arrange({
   name: 'Balloon Bounce',
   bpm: 132,
-  stepsPerBeat: 2,
-  tracks: [
-    {
-      instrument: 'bell',
-      volume: 0.2,
-      pattern: [
-        'Eb5 . G5 Bb5 . G5',
-        'Ab5 - - G5 . F5',
-        'G5 . Bb5 Eb6 . Bb5',
-        'C6 - - Bb5 . .',
-        'Ab5 . C6 Ab5 . F5',
-        'G5 . Bb5 G5 . Eb5',
-        'F5 . Ab5 G5 . F5',
-        'Eb5 - - - . .',
-      ].join(' '),
+  key: 'Eb major',
+  style: { ...styles.airy, lead: { instrument: 'kalimba', volume: 0.46, reverb: 0.4, delay: 0.15 } },
+  intro: 'Eb Bb',
+  form: 'ABAB',
+  sections: {
+    A: {
+      chords: 'Eb Bb Cm Ab Eb Bb Ab Bb',
+      melody: [
+        'Bb4 - Eb5 - G5 -',
+        'F5 - - - D5 -',
+        'Eb5 - G5 - C6 -',
+        'C6 - - - Ab5 -',
+        'G5 - Bb5 - Eb6 -',
+        'D6 - - - Bb5 -',
+        'C6 - Ab5 - Eb5 -',
+        'F5 - - - - -',
+      ].join(' | '),
     },
-    {
-      instrument: 'bass',
-      volume: 0.4,
-      pattern: [
-        'Eb2 . . . Bb2 .',
-        'Ab2 . . . Eb2 .',
-        'Eb2 . . . Bb2 .',
-        'Ab2 . . . C3 .',
-        'F2 . . . C3 .',
-        'Eb2 . . . Bb2 .',
-        'Bb2 . . . F2 .',
-        'Eb2 . . . Bb2 .',
-      ].join(' '),
+    B: {
+      chords: 'Cm Ab Eb Bb Cm Ab Fm Bb',
+      melody: [
+        'G5 - - - Eb5 -',
+        'C6 - - - Ab5 -',
+        'Bb5 - - - G5 -',
+        'F5 - - - D5 -',
+        'Eb6 - - - C6 -',
+        'Ab5 - C6 - Eb6 -',
+        'C6 - Ab5 - F5 -',
+        'D5 - - - F5 -',
+      ].join(' | '),
     },
-    {
-      instrument: 'pad',
-      volume: 0.08,
-      pattern: [
-        '. . G4 - Bb4 -',
-        '. . Ab4 - C5 -',
-        '. . G4 - Bb4 -',
-        '. . Ab4 - Eb5 -',
-        '. . Ab4 - C5 -',
-        '. . G4 - Bb4 -',
-        '. . F4 - Ab4 -',
-        '. . G4 - Bb4 -',
-      ].join(' '),
-    },
-    { instrument: 'kick', volume: 0.5, pattern: repeat('x . . . . .', 8) },
-    { instrument: 'hat', volume: 0.1, pattern: repeat('. . x . x .', 8) },
-  ],
-};
+  },
+});

@@ -1,89 +1,80 @@
-import type { Song } from '../sequencer';
+import { arrange } from '../compose/arrange';
+import { styles } from '../compose/styles';
 
 /** Themes for Pinball Panic and Magnet Mayhem. */
 
-const repeat = (bar: string, n: number) => Array(n).fill(bar).join(' ');
-
-/** Pinball Panic: bright arcade shuffle in A major, square lead over bell arps. */
-export const pinballTheme: Song = {
+/** Pinball Panic: a flashing E major arcade chiptune. */
+export const pinballTheme = arrange({
   name: 'Pinball Panic',
   bpm: 150,
-  stepsPerBeat: 4,
-  tracks: [
-    {
-      instrument: 'square',
-      volume: 0.16,
-      pattern: [
-        'A4 . C#5 . E5 . A5 . G#5 . E5 . F#5 - E5 .',
-        'D5 . F#5 . A5 . F#5 . E5 . C#5 . B4 - - .',
-        'A4 . C#5 . E5 . A5 . B5 . A5 . G#5 . F#5 .',
-        'E5 . G#5 . B5 . G#5 . A5 - - - . . . .',
-      ].join(' '),
+  key: 'E major',
+  style: styles.chip,
+  intro: 'E B',
+  form: 'ABAB',
+  sections: {
+    A: {
+      chords: 'E C#m A B E C#m A,B E',
+      melody: [
+        'E5 G#5 B5 - E6 - B5 -',
+        'C#6 - - - G#5 - E5 -',
+        'A5 - C#6 - E6 - C#6 -',
+        'B5 - - - F#5 - D#5 -',
+        'G#5 B5 E6 - G#6 - E6 -',
+        'E6 - C#6 - G#5 - C#6 -',
+        'C#6 - A5 - D#6 - B5 -',
+        'E6 - - - . . . .',
+      ].join(' | '),
     },
-    {
-      instrument: 'bell',
-      volume: 0.1,
-      pattern: [
-        repeat('A5 E5 C#5 E5', 4),
-        repeat('F#5 D5 A4 D5', 4),
-        repeat('A5 E5 C#5 E5', 4),
-        repeat('B5 G#5 E5 G#5', 4),
-      ].join(' '),
+    B: {
+      chords: 'A B G#m C#m F#m B E B',
+      melody: [
+        'E6 - C#6 - A5 - C#6 -',
+        'D#6 - B5 - F#5 - B5 -',
+        'D#6 - B5 - G#5 - B5 -',
+        'C#6 - - - - - . .',
+        'A5 - C#6 - F#6 - C#6 -',
+        'B5 - D#6 - F#6 - D#6 -',
+        'E6 - B5 - G#5 - B5 -',
+        'F#5 - - - D#5 - B4 -',
+      ].join(' | '),
     },
-    {
-      instrument: 'bass',
-      volume: 0.42,
-      pattern: [
-        'A2 . . A2 E2 . . . A2 . . A2 E3 . C#3 .',
-        'D2 . . D2 A2 . . . D2 . . D2 F#2 . A2 .',
-        'A2 . . A2 E2 . . . F#2 . . F#2 C#3 . F#2 .',
-        'E2 . . E2 B2 . . . E2 . G#2 . B2 . E3 .',
-      ].join(' '),
-    },
-    { instrument: 'kick', volume: 0.6, pattern: repeat('x . . . . . x . x . . . . . . .', 4) },
-    { instrument: 'snare', volume: 0.24, pattern: repeat('. . . . x . . . . . . . x . . x', 4) },
-    { instrument: 'hat', volume: 0.08, pattern: repeat('x . x x x . x x x . x x x . x x', 4) },
-  ],
-};
+  },
+});
 
-/** Magnet Mayhem: clanky junkyard groove in C minor, saw riff and pulse stabs. */
-export const magnetTheme: Song = {
+/** Magnet Mayhem: a junkyard C minor funk with a gritty organ lead. */
+export const magnetTheme = arrange({
   name: 'Magnet Mayhem',
   bpm: 126,
-  stepsPerBeat: 4,
-  tracks: [
-    {
-      instrument: 'saw',
-      volume: 0.12,
-      pattern: [
-        'C4 . C4 Eb4 . C4 G4 . F4 . Eb4 . C4 . Bb3 .',
-        'C4 . C4 Eb4 . C4 G4 . Bb4 . G4 . F4 - - .',
-        'Ab3 . Ab3 C4 . Ab3 Eb4 . D4 . C4 . Bb3 . G3 .',
-        'G3 . B3 . D4 . F4 . G4 - - - . . . .',
-      ].join(' '),
+  key: 'C minor',
+  style: { ...styles.funk, lead: { instrument: 'organ', volume: 0.36, reverb: 0.2 } },
+  intro: 'Cm7 G7',
+  form: 'ABAB',
+  sections: {
+    A: {
+      chords: 'Cm7 F7 Cm7 F7 Ab7 G7 Cm7 G7',
+      melody: [
+        'C5 - Eb5 - . G5 Bb5 -',
+        'A5 - - - Eb5 - C5 -',
+        'G5 - Bb5 - . C6 Eb6 -',
+        'C6 - - - A5 - F5 -',
+        'Eb5 - Gb5 - Ab5 - C6 -',
+        'B5 - - - G5 - F5 -',
+        'Eb5 - G5 - C6 - Bb5 -',
+        'D5 - - - B4 - - -',
+      ].join(' | '),
     },
-    {
-      instrument: 'pulse',
-      volume: 0.08,
-      pattern: [
-        '. . G4 . . . G4 . . . G4 . . . G4 .',
-        '. . G4 . . . G4 . . . Bb4 . . . Bb4 .',
-        '. . Eb4 . . . Eb4 . . . Eb4 . . . Eb4 .',
-        '. . D4 . . . D4 . . . F4 . . . F4 .',
-      ].join(' '),
+    B: {
+      chords: 'Fm7 Bb7 Ebmaj7 Ebmaj7 Abmaj7 Dm7b5 G7 G7',
+      melody: [
+        'F5 - Ab5 - C6 - Eb6 -',
+        'D6 - - - Ab5 - F5 -',
+        'G5 - Bb5 - D6 - Bb5 -',
+        'G5 - - - - - . .',
+        'C6 - Eb6 - G6 - Eb6 -',
+        'F6 - - - D6 - Ab5 -',
+        'G5 - B5 - D6 - F6 -',
+        'D6 - - - B5 - G5 -',
+      ].join(' | '),
     },
-    {
-      instrument: 'bass',
-      volume: 0.46,
-      pattern: [
-        'C2 . C2 . . C2 . . C2 . . C3 . Bb2 . .',
-        'C2 . C2 . . C2 . . Eb2 . . F2 . G2 . .',
-        'Ab1 . Ab1 . . Ab1 . . Ab1 . . Eb2 . Ab2 . .',
-        'G1 . G1 . . G1 . . G1 . B1 . D2 . G2 .',
-      ].join(' '),
-    },
-    { instrument: 'kick', volume: 0.62, pattern: repeat('x . . . x . . . x . . . x . x .', 4) },
-    { instrument: 'snare', volume: 0.26, pattern: repeat('. . . . x . . x . . . . x . . .', 4) },
-    { instrument: 'hat', volume: 0.1, pattern: repeat('. . x . . . x . . . x . . x x .', 4) },
-  ],
-};
+  },
+});

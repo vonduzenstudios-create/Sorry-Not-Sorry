@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "music:check": "node tools/music/check.mjs",
+    "music:preview": "node tools/music/preview.mjs",
+    "music:trim": "node tools/music/trim.mjs"
   },
   "dependencies": {
     "peerjs": "^1.5.5",
