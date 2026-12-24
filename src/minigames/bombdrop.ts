@@ -1,8 +1,7 @@
 import * as THREE from 'three';
-import { Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
 import { face, fall, knockOut, moveAnim, ring, separate, stick } from './common';
+import { blastFx, buildBarge, dangerMark, fireworkShell, SHELL_COLORS } from './sets/barge';
+import { Bits } from './scenic';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const RADIUS = 6.5;
@@ -13,44 +12,32 @@ const FALL_TIME = 1.3;
 
 interface Bomb {
   group: THREE.Group;
-  shadow: THREE.Mesh;
+  mark: ReturnType<typeof dangerMark>;
+  color: number;
   target: THREE.Vector3;
   t: number;
 }
 
 interface Blast {
-  mesh: THREE.Mesh;
+  fx: ReturnType<typeof blastFx>;
   t: number;
 }
 
-function makeBomb(): THREE.Group {
-  const g = new THREE.Group();
-  const body = toonMesh(new THREE.SphereGeometry(0.5, 20, 14), 0x3a3352, { outline: 0.03 });
-  const cap = toonMesh(new THREE.CylinderGeometry(0.16, 0.18, 0.18, 12), 0x8a84a0, { outline: 0.02 });
-  cap.position.y = 0.52;
-  const fuse = toonMesh(new THREE.CylinderGeometry(0.035, 0.035, 0.3, 6), Palette.sand, { outline: false });
-  fuse.position.set(0.06, 0.72, 0);
-  fuse.rotation.z = -0.4;
-  const spark = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd23f }));
-  spark.position.set(0.15, 0.88, 0);
-  g.add(body, cap, fuse, spark);
-  return g;
-}
-
-/** Bombs rain onto a tiny island. Watch the shadows and survive. */
+/** Firework shells rain onto a barge. Watch the red markers and survive. */
 class BombDrop extends Minigame {
   readonly timeLimit = 30;
   private bombs: Bomb[] = [];
   private blasts: Blast[] = [];
   private spawnTimer = 0.6;
+  private dropped = 0;
+  private scenery!: (t: number) => void;
+  private sparks!: Bits;
+  private smoke!: Bits;
 
   protected setup(): void {
-    arenaBasics(this.scene, [0x8ec9ff, 0xfde4f2], 0x7cc8ec, -2);
-    const island = toonMesh(new THREE.CylinderGeometry(RADIUS, RADIUS * 1.1, 2.4, 48), Palette.sand, { outline: 0.07 });
-    island.position.y = -1.2;
-    const grass = toonMesh(new THREE.CylinderGeometry(RADIUS - 0.6, RADIUS - 0.6, 0.12, 48), Palette.grass, { outline: false });
-    grass.position.y = 0.02;
-    this.scene.add(island, grass);
+    this.scenery = buildBarge(this.scene, RADIUS);
+    this.sparks = new Bits(this.scene, 420, { glow: 3.2, gravity: 7, drag: 1.6 });
+    this.smoke = new Bits(this.scene, 60, { geo: new THREE.IcosahedronGeometry(1, 2), smoke: true, gravity: -1.5, drag: 1.2 });
     ring(this.players, 3);
     this.camera.position.set(0, 15, 13);
     this.camera.lookAt(0, 0, 0.6);
@@ -70,27 +57,25 @@ class BombDrop extends Minigame {
       target.set(Math.cos(a) * r, 0, Math.sin(a) * r);
     }
     target.y = 0;
-    const group = makeBomb();
+    const color = SHELL_COLORS[this.dropped++ % SHELL_COLORS.length];
+    const group = fireworkShell(color);
     group.position.copy(target).setY(DROP_HEIGHT);
-    const shadow = new THREE.Mesh(
-      new THREE.CircleGeometry(BLAST, 32),
-      new THREE.MeshBasicMaterial({ color: Palette.ink, transparent: true, opacity: 0.15 }),
-    );
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.position.copy(target).setY(0.1);
-    this.scene.add(group, shadow);
-    this.bombs.push({ group, shadow, target, t: 0 });
+    const mark = dangerMark(BLAST);
+    mark.group.position.copy(target).setY(0.05 + (this.dropped % 8) * 0.003);
+    this.scene.add(group, mark.group);
+    this.bombs.push({ group, mark, color, target, t: 0 });
   }
 
   private explode(b: Bomb): void {
-    this.scene.remove(b.group, b.shadow);
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(BLAST, 20, 14),
-      new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.9 }),
-    );
-    mesh.position.copy(b.target);
-    this.scene.add(mesh);
-    this.blasts.push({ mesh, t: 0 });
+    this.scene.remove(b.group, b.mark.group);
+    const fx = blastFx(BLAST, b.color);
+    fx.group.position.copy(b.target);
+    fx.set(0);
+    this.scene.add(fx.group);
+    this.blasts.push({ fx, t: 0 });
+    const at = b.target.clone().setY(0.4);
+    this.sparks.burst(at, [b.color, b.color, 0xfff0c0], 46, { speed: 9, sphere: true, life: 0.9, size: 0.075 });
+    this.smoke.burst(at, [0xc8b8d8, 0x8f80a8], 5, { speed: 1.6, up: 1.5, life: 0.9, size: 0.7, spread: 0.8 });
     this.game.audio.play('boom');
     for (const p of this.alive) {
       const d = p.character.position.clone().setY(0).sub(b.target);
@@ -124,7 +109,7 @@ class BombDrop extends Minigame {
       b.t += dt / FALL_TIME;
       b.group.position.y = DROP_HEIGHT * (1 - b.t * b.t);
       b.group.rotation.z = b.t * 3;
-      (b.shadow.material as THREE.MeshBasicMaterial).opacity = 0.1 + b.t * 0.35;
+      b.mark.set(Math.min(1, b.t));
       if (b.t >= 1) {
         this.bombs.splice(this.bombs.indexOf(b), 1);
         this.explode(b);
@@ -132,11 +117,10 @@ class BombDrop extends Minigame {
     }
     for (const bl of [...this.blasts]) {
       bl.t += dt * 3;
-      bl.mesh.scale.setScalar(0.5 + bl.t);
-      (bl.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.9 - bl.t);
+      bl.fx.set(Math.min(1, bl.t));
       if (bl.t >= 1) {
         this.blasts.splice(this.blasts.indexOf(bl), 1);
-        this.scene.remove(bl.mesh);
+        this.scene.remove(bl.fx.group);
       }
     }
 
@@ -155,6 +139,13 @@ class BombDrop extends Minigame {
     for (const p of this.players) if (!p.alive) fall(p, dt);
 
     if (this.alive.length <= 1) this.finish(this.alive);
+  }
+
+  animate(dt: number): void {
+    super.animate(dt);
+    this.scenery(this.t);
+    this.sparks.update(dt);
+    this.smoke.update(dt);
   }
 
   timeout(): number[] {

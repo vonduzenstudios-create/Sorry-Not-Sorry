@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Song } from '../audio/sequencer';
 import { css } from '../render/palette';
 import { face, scorePanel, stick } from './common';
-import { boostPad, buildLagoon, hoverboard, SEA_Y, type Lagoon } from './sets/lagoon';
+import { boostPad, buildLagoon, hoverboard, SEA_Y, type Lagoon } from './sets/hoverlagoon';
 import { Sparks } from './sets/stagecraft';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 

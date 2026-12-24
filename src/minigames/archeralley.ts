@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import type { Song } from '../audio/sequencer';
-import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { css } from '../render/palette';
 import { scorePanel, topScorers } from './common';
+import { arrow, buildFair, goldenBird, medallion, recurve, type Bow } from './sets/fair';
+import { Bits, neon } from './scenic';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 /** Depth of the target wall; reticles and targets live on this plane. */
@@ -21,19 +21,18 @@ interface Lane {
   radius: number;
   points: number;
   speed: number;
-  color: number;
   count: number;
 }
 
 const LANES: Lane[] = [
-  { y: 1.3, radius: 0.85, points: 1, speed: 2.4, color: 0xf2c46a, count: 3 },
-  { y: 3.2, radius: 0.62, points: 2, speed: -3.6, color: Palette.cream, count: 3 },
-  { y: 5.1, radius: 0.45, points: 3, speed: 5, color: Palette.rose, count: 2 },
+  { y: 1.3, radius: 0.85, points: 1, speed: 2.4, count: 3 },
+  { y: 3.2, radius: 0.62, points: 2, speed: -3.6, count: 3 },
+  { y: 5.1, radius: 0.45, points: 3, speed: 5, count: 2 },
 ];
 const BIRD = { y: 6.3, radius: 0.5, points: 5, speed: 8.5 };
 
 interface Target {
-  mesh: THREE.Group;
+  mesh: THREE.Object3D;
   lane: number;
   x: number;
   y: number;
@@ -46,7 +45,7 @@ interface Target {
 }
 
 interface Arrow {
-  mesh: THREE.Group;
+  mesh: THREE.Object3D;
   owner: MinigamePlayer;
   from: THREE.Vector3;
   to: THREE.Vector3;
@@ -58,7 +57,7 @@ interface Arrow {
 
 interface Rig {
   reticle: THREE.Group;
-  bow: THREE.Group;
+  bow: Bow;
   aim: THREE.Vector3;
   reload: number;
   pull: number;
@@ -119,48 +118,25 @@ class ArcherAlley extends Minigame {
   private bird!: Target;
   private birdTimer = 6;
   private board!: HTMLDivElement;
-  private bits: THREE.Mesh[] = [];
+  private bits!: Bits;
+  private sparks!: Bits;
+  private scenery!: (t: number) => void;
 
   protected setup(): void {
-    arenaBasics(this.scene, [0x9fd8ff, 0xffeccc], 0x8fd3a0, -0.02);
-    const ground = toonMesh(new THREE.BoxGeometry(30, 0.4, 22), Palette.grass, { outline: false });
-    ground.position.set(0, -0.2, -2);
-    this.scene.add(ground);
-    const lane = toonMesh(new THREE.BoxGeometry(14, 0.06, 4), Palette.sand, { outline: false });
-    lane.position.set(0, 0.02, 4);
-    this.scene.add(lane);
-
-    // Striped wall with a rail for each lane of targets.
-    for (let i = 0; i < 14; i++) {
-      const plank = toonMesh(new THREE.BoxGeometry(1.7, 8, 0.4), i % 2 ? 0x8fc6e8 : Palette.cream, { outline: false });
-      plank.position.set(-11 + i * 1.7, 4, WALL_Z - 0.8);
-      this.scene.add(plank);
-    }
-    const trim = toonMesh(new THREE.BoxGeometry(24, 0.5, 0.6), Palette.coral, { outline: 0.04 });
-    trim.position.set(0, 8.1, WALL_Z - 0.7);
-    this.scene.add(trim);
-    for (const l of LANES) {
-      const rail = toonMesh(new THREE.BoxGeometry(24, 0.14, 0.2), 0x8a6a50, { outline: false });
-      rail.position.set(0, l.y - l.radius - 0.15, WALL_Z - 0.45);
-      this.scene.add(rail);
-    }
-    // Hay bales flank the shooting line.
-    for (const x of [-7.6, 7.6]) {
-      const bale = toonMesh(new THREE.BoxGeometry(1.4, 0.9, 1), 0xf0d27a, { outline: 0.04 });
-      bale.position.set(x, 0.45, 4);
-      this.scene.add(bale);
-    }
+    this.scenery = buildFair(this.scene, WALL_Z);
+    this.bits = new Bits(this.scene, 120);
+    this.sparks = new Bits(this.scene, 80, { glow: 3, gravity: 6 });
 
     LANES.forEach((l, li) => {
       for (let k = 0; k < l.count; k++) {
-        const t = this.makeTarget(li, l.radius, l.color, l.points, false);
+        const t = this.makeTarget(li, l.radius, l.points, false);
         t.x = -HALF_W + ((k + li * 0.37) / l.count) * HALF_W * 2;
         t.y = l.y;
         t.speed = l.speed;
         this.targets.push(t);
       }
     });
-    this.bird = this.makeTarget(-1, BIRD.radius, Palette.yellow, BIRD.points, true);
+    this.bird = this.makeTarget(-1, BIRD.radius, BIRD.points, true);
     this.bird.y = BIRD.y;
     this.bird.down = Infinity;
     this.bird.mesh.visible = false;
@@ -177,26 +153,25 @@ class ArcherAlley extends Minigame {
       const accent = p.character.def.colors.accent;
 
       const reticle = new THREE.Group();
-      const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.06, 6, 24), new THREE.MeshBasicMaterial({ color: accent }));
-      const dot = new THREE.Mesh(new THREE.CircleGeometry(0.07, 10), new THREE.MeshBasicMaterial({ color: accent }));
-      reticle.add(ringMesh, dot);
-      for (let k = 0; k < 4; k++) {
-        const tick = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.2, 0.02), new THREE.MeshBasicMaterial({ color: accent }));
-        const a = (k * Math.PI) / 2;
-        tick.position.set(Math.cos(a) * 0.45, Math.sin(a) * 0.45, 0);
-        tick.rotation.z = a + Math.PI / 2;
-        reticle.add(tick);
+      // Dark backing keeps the crosshair readable over the busy theatre.
+      for (const [mat, w, z] of [[new THREE.MeshBasicMaterial({ color: 0x1a1028 }), 0.055, -0.01], [neon(accent, 1.7), 0, 0]] as const) {
+        const part = (geo: THREE.BufferGeometry, x = 0, y = 0, turn = 0) => {
+          const m = new THREE.Mesh(geo, mat);
+          m.position.set(x, y, z);
+          m.rotation.z = turn;
+          reticle.add(m);
+        };
+        part(new THREE.RingGeometry(0.29 - w, 0.36 + w, 48));
+        part(new THREE.CircleGeometry(0.065 + w, 20));
+        for (let k = 0; k < 4; k++) {
+          const a = (k * Math.PI) / 2;
+          part(new THREE.PlaneGeometry(0.2 + w * 2, 0.075 + w * 2), Math.cos(a) * 0.45, Math.sin(a) * 0.45, a);
+        }
       }
       this.scene.add(reticle);
 
-      const bow = new THREE.Group();
-      const limb = toonMesh(new THREE.TorusGeometry(0.5, 0.045, 6, 16, Math.PI), 0x8a5a3a, { outline: 0.015 });
-      // Arc bows out toward the target (+Z once the bow looks at the crosshair).
-      limb.rotation.set(0, -Math.PI / 2, -Math.PI / 2);
-      const string = toonMesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 4), Palette.cream, { outline: false });
-      string.name = 'string';
-      bow.add(limb, string);
-      this.scene.add(bow);
+      const bow = recurve(accent);
+      this.scene.add(bow.group);
 
       const aim = new THREE.Vector3(x, 3, WALL_Z + 0.05);
       this.rigs.set(p, { reticle, bow, aim, reload: 0, pull: 0 });
@@ -208,33 +183,8 @@ class ArcherAlley extends Minigame {
     this.renderScore();
   }
 
-  private makeTarget(lane: number, radius: number, color: number, points: number, bird: boolean): Target {
-    const mesh = new THREE.Group();
-    if (bird) {
-      const body = toonMesh(new THREE.SphereGeometry(radius, 16, 12), color, { outline: 0.03 });
-      const beak = toonMesh(new THREE.ConeGeometry(0.12, 0.3, 8), Palette.coral, { outline: false });
-      beak.rotation.z = -Math.PI / 2;
-      beak.position.x = radius;
-      for (const s of [-1, 1]) {
-        const wing = toonMesh(new THREE.BoxGeometry(0.5, 0.06, 0.4), 0xffe680, { outline: 0.02 });
-        wing.position.set(-0.05, 0.1, s * radius * 0.9);
-        wing.name = 'wing';
-        mesh.add(wing);
-      }
-      mesh.add(body, beak);
-    } else {
-      // Bullseye: concentric discs facing the camera, on a little post.
-      const rings = [color, Palette.coral, Palette.cream, Palette.coral];
-      rings.forEach((c, k) => {
-        const disc = toonMesh(new THREE.CylinderGeometry(radius * (1 - k * 0.24), radius * (1 - k * 0.24), 0.1, 24), c, { outline: k === 0 ? 0.03 : false });
-        disc.rotation.x = Math.PI / 2;
-        disc.position.z = k * 0.03;
-        mesh.add(disc);
-      });
-      const post = toonMesh(new THREE.BoxGeometry(0.12, 0.3, 0.12), 0x8a6a50, { outline: false });
-      post.position.y = -radius - 0.08;
-      mesh.add(post);
-    }
+  private makeTarget(lane: number, radius: number, points: number, bird: boolean): Target {
+    const mesh = bird ? goldenBird(radius) : medallion(lane, radius);
     mesh.position.z = WALL_Z;
     this.scene.add(mesh);
     return { mesh, lane, x: 0, y: 0, radius, points, speed: 0, down: 0, bird };
@@ -339,15 +289,7 @@ class ArcherAlley extends Minigame {
     rig.pull = 1;
     const from = this.bowPos(p);
     const to = rig.aim.clone();
-    const mesh = new THREE.Group();
-    const shaft = toonMesh(new THREE.CylinderGeometry(0.03, 0.03, 0.9, 5), 0xc9a27a, { outline: false });
-    shaft.rotation.x = Math.PI / 2;
-    const tip = toonMesh(new THREE.ConeGeometry(0.06, 0.18, 6), 0x8a8aa0, { outline: false });
-    tip.rotation.x = -Math.PI / 2;
-    tip.position.z = -0.5;
-    const fletch = toonMesh(new THREE.BoxGeometry(0.16, 0.02, 0.16), p.character.def.colors.accent, { outline: false });
-    fletch.position.z = 0.4;
-    mesh.add(shaft, tip, fletch);
+    const mesh = arrow(p.character.def.colors.accent);
     mesh.position.copy(from);
     mesh.lookAt(from.clone().multiplyScalar(2).sub(to));
     this.scene.add(mesh);
@@ -391,14 +333,9 @@ class ArcherAlley extends Minigame {
 
   /** Splinters fly off a hit target (visual only). */
   private burst(t: Target): void {
-    for (let i = 0; i < 8; i++) {
-      const bit = toonMesh(new THREE.TetrahedronGeometry(0.12), i % 2 ? Palette.coral : Palette.cream, { outline: false });
-      bit.position.set(t.x, t.y, WALL_Z + 0.2);
-      bit.userData.vel = new THREE.Vector3((Math.random() - 0.5) * 6, Math.random() * 5 + 1, Math.random() * 3);
-      bit.userData.life = 0.9;
-      this.scene.add(bit);
-      this.bits.push(bit);
-    }
+    const at = new THREE.Vector3(t.x, t.y, WALL_Z + 0.2);
+    this.bits.burst(at, t.bird ? [0xffc53d, 0xffe08a] : [[0xffc21f, 0x7a3f1a], [0x1f4f9a, 0xfdeccb], [0xc81f3a, 0xe0a63e]][t.lane], 18, { speed: 5, sphere: true, size: 0.13, life: 1 });
+    this.sparks.burst(at, [0xffe0a0, 0xffffff], 6 + t.points * 4, { speed: 6, sphere: true, size: 0.06, life: 0.5 });
   }
 
   animate(dt: number): void {
@@ -406,6 +343,8 @@ class ArcherAlley extends Minigame {
     for (const t of this.targets) {
       t.mesh.position.set(t.x, t.y + (t.bird ? Math.sin(this.t * 6) * 0.25 : 0), WALL_Z);
       if (t.bird) for (const c of t.mesh.children) if (c.name === 'wing') c.rotation.x = Math.sin(this.t * 22) * 0.7 * Math.sign(c.position.z);
+      // Medallions rock on their pegs as they roll along.
+      if (!t.bird) t.mesh.rotation.z = Math.sin(this.t * 3 + t.x * 1.5) * 0.09;
     }
     for (const [p, rig] of this.rigs) {
       rig.reticle.position.copy(rig.aim);
@@ -413,10 +352,9 @@ class ArcherAlley extends Minigame {
       rig.reticle.scale.setScalar(rig.reload > 0 ? 0.8 : 1);
       rig.pull = Math.max(0, rig.pull - dt * 4);
       const from = this.bowPos(p);
-      rig.bow.position.copy(from);
-      rig.bow.lookAt(rig.aim);
-      const string = rig.bow.getObjectByName('string')!;
-      string.position.z = -0.08 - (rig.reload > 0 ? 0 : 0.18) + rig.pull * 0.1;
+      rig.bow.group.position.copy(from);
+      rig.bow.group.lookAt(rig.aim);
+      rig.bow.draw(rig.reload > 0 ? -0.04 * rig.pull : 0.26, rig.reload <= 0);
       // Archers turn a little toward their crosshair.
       const yaw = Math.atan2(rig.aim.x - p.character.position.x, rig.aim.z - p.character.position.z);
       p.character.rotation.y += (Math.atan2(Math.sin(yaw - p.character.rotation.y), Math.cos(yaw - p.character.rotation.y))) * Math.min(1, dt * 8);
@@ -434,16 +372,9 @@ class ArcherAlley extends Minigame {
       this.scene.remove(a.mesh);
       return false;
     });
-    this.bits = this.bits.filter((b) => {
-      const v = b.userData.vel as THREE.Vector3;
-      v.y -= 18 * dt;
-      b.position.addScaledVector(v, dt);
-      b.rotation.x += dt * 8;
-      b.userData.life -= dt;
-      if (b.userData.life > 0) return true;
-      this.scene.remove(b);
-      return false;
-    });
+    this.scenery(this.t);
+    this.bits.update(dt);
+    this.sparks.update(dt);
   }
 
   protected standing(p: MinigamePlayer): number | number[] {

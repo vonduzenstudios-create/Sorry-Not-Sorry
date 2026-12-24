@@ -1,8 +1,7 @@
 import * as THREE from 'three';
-import { Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
 import { face, moveAnim, separate, stick } from './common';
+import { buildFarm, buildSaucer, type Saucer } from './sets/farm';
+import { Bits } from './scenic';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const RADIUS = 8;
@@ -23,7 +22,10 @@ const UFO_Y = 5;
 class BeamMeUp extends Minigame {
   readonly timeLimit = 25;
   private ufo = new THREE.Group();
-  private beam!: THREE.Mesh;
+  private saucer!: Saucer;
+  private shadow!: THREE.Mesh;
+  private motes!: Bits;
+  private scenery!: (t: number) => void;
   private beamOn = false;
   private board!: HTMLDivElement;
 
@@ -36,46 +38,20 @@ class BeamMeUp extends Minigame {
   }
 
   protected setup(): void {
-    arenaBasics(this.scene, [0x8f78d2, 0x231f52], 0x231f52, -6);
-    const floor = toonMesh(new THREE.CylinderGeometry(RADIUS, RADIUS * 0.8, 1, 8), 0xd8d4ee, { outline: 0.06 });
-    floor.position.y = -0.5;
-    this.scene.add(floor);
-    const crater = new THREE.Mesh(new THREE.CircleGeometry(2, 24), new THREE.MeshBasicMaterial({ color: 0xbdb6e0 }));
-    crater.rotation.x = -Math.PI / 2;
-    crater.position.set(-3, 0.01, -2);
-    this.scene.add(crater);
-
-    // Saucer: the solo player rides in the glass dome.
-    const disc = toonMesh(new THREE.SphereGeometry(1.6, 28, 12), 0xb8c0d8, { outline: 0.05 });
-    disc.scale.y = 0.3;
-    const rim = toonMesh(new THREE.TorusGeometry(1.6, 0.12, 8, 32), Palette.yellow, { outline: 0.02 });
-    rim.rotation.x = Math.PI / 2;
-    const dome = toonMesh(new THREE.SphereGeometry(0.9, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), Palette.sky, {
-      outline: 0.02,
-      transparent: true,
-      opacity: 0.45,
-    });
-    dome.position.y = 0.25;
-    this.ufo.add(disc, rim, dome);
-    for (let i = 0; i < 6; i++) {
-      const light = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), new THREE.MeshBasicMaterial({ color: i % 2 ? Palette.coral : Palette.mint }));
-      const a = (i / 6) * Math.PI * 2;
-      light.position.set(Math.cos(a) * 1.3, -0.2, Math.sin(a) * 1.3);
-      this.ufo.add(light);
-    }
-    this.beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.5, BEAM_R, UFO_Y, 24, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xfff0a8, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false }),
-    );
-    this.beam.position.y = -UFO_Y / 2;
-    this.beam.visible = false;
-    this.ufo.add(this.beam);
+    this.scenery = buildFarm(this.scene, RADIUS);
+    this.saucer = buildSaucer(this.ufo, UFO_Y, BEAM_R);
+    this.saucer.beam.visible = false;
+    // Shows who the saucer is over even with the beam off.
+    this.shadow = new THREE.Mesh(new THREE.RingGeometry(BEAM_R - 0.07, BEAM_R, 64), new THREE.MeshBasicMaterial({ color: 0x9affc8, transparent: true, opacity: 0.35, depthWrite: false }));
+    this.shadow.rotation.x = -Math.PI / 2;
+    this.scene.add(this.shadow);
+    this.motes = new Bits(this.scene, 60, { glow: 2.5, gravity: -9 });
     this.ufo.position.set(0, UFO_Y, -5);
     this.scene.add(this.ufo);
 
     const solo = this.solo;
     solo.character.scale.setScalar(0.55);
-    solo.character.position.set(0, 0.05, 0);
+    solo.character.position.set(0, 0.2, 0);
     solo.character.rotation.y = 0;
     this.ufo.add(solo.character);
 
@@ -150,7 +126,7 @@ class BeamMeUp extends Minigame {
     }
     this.ufo.rotation.y += dt * 2;
     this.ufo.position.y = UFO_Y + Math.sin(this.t * 3) * 0.15;
-    this.beam.visible = this.beamOn;
+    this.saucer.beam.visible = this.beamOn;
     solo.character.pose = this.beamOn ? 'cheer' : 'idle';
 
     for (const r of this.runners) {
@@ -188,6 +164,16 @@ class BeamMeUp extends Minigame {
     separate(this.runners.filter((r) => r.alive), 0.45);
 
     if (this.runners.every((r) => !r.alive)) this.finish([solo]);
+  }
+
+  animate(dt: number): void {
+    super.animate(dt);
+    this.scenery(this.t);
+    this.saucer.update(this.t, this.beamOn);
+    this.shadow.position.set(this.ufo.position.x, 0.06, this.ufo.position.z);
+    // Bits of straw float up the beam.
+    if (this.beamOn && !this.winners) this.motes.burst(this.shadow.position, [0xffe08a, 0xb0ffd8], 1, { speed: 0.3, up: 1, life: 0.9, size: 0.05, spread: BEAM_R });
+    this.motes.update(dt);
   }
 
   /** Time's up with someone still down there: the whole runner team wins. */

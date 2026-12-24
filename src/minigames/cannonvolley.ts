@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
 import { face, moveAnim, separate } from './common';
+import { buildCove, handCannon, ironShot, targetBalloon } from './sets/ships';
+import { Bits, scrap } from './scenic';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const HALF_W = 7;
@@ -13,6 +13,8 @@ const SPEED = 5.5;
 const BALL_SPEED = 11;
 const COOLDOWN = 0.9;
 const TEAM_COLORS = [Palette.coral, Palette.violet];
+/** Deeper versions of the same two for paint, sails and balloons. */
+const PAINT = [0xe03238, 0x6a3ce0];
 
 interface Ball {
   mesh: THREE.Mesh;
@@ -37,33 +39,24 @@ class CannonVolley extends Minigame {
   private balls: Ball[] = [];
   private balloons: Balloon[] = [];
   private board!: HTMLDivElement;
+  private scenery!: (t: number) => void;
+  private smoke!: Bits;
+  private sparks!: Bits;
+  private scraps!: Bits;
 
   protected setup(): void {
-    arenaBasics(this.scene, [0x9fd8ff, 0xfde4f2], 0x7cc8ec, -1);
+    this.scenery = buildCove(this.scene, PAINT);
+    this.smoke = new Bits(this.scene, 90, { geo: new THREE.IcosahedronGeometry(1, 2), smoke: true, gravity: -1.2, drag: 2 });
+    this.sparks = new Bits(this.scene, 80, { glow: 3, gravity: 8 });
+    this.scraps = new Bits(this.scene, 80, { geo: scrap() });
     for (const team of [0, 1]) {
       const side = team === 0 ? 1 : -1;
-      const deck = toonMesh(new THREE.BoxGeometry(HALF_W * 2 + 2, 0.6, 6), team === 0 ? Palette.peach : Palette.lavender, { outline: 0.05 });
-      deck.position.set(0, -0.3, side * 6.5);
-      this.scene.add(deck);
-      BALLOON_X.forEach((x) => {
-        const b = new THREE.Group();
-        const body = toonMesh(new THREE.SphereGeometry(0.55, 18, 14), TEAM_COLORS[team], { outline: 0.03 });
-        body.scale.y = 1.2;
-        body.position.y = 2;
-        const string = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.4, 4), new THREE.MeshBasicMaterial({ color: Palette.ink }));
-        string.position.y = 0.7;
-        b.add(body, string);
+      for (const x of BALLOON_X) {
+        const b = targetBalloon(PAINT[team]);
         b.position.set(x, 0, side * BALLOON_Z);
         this.scene.add(b);
         this.balloons.push({ mesh: b, team, popped: false });
-      });
-    }
-    // Gap of water in the middle is the "net".
-    const buoyGeo = new THREE.SphereGeometry(0.25, 10, 8);
-    for (let x = -HALF_W; x <= HALF_W; x += 1.75) {
-      const buoy = toonMesh(buoyGeo, Palette.cream, { outline: 0.02 });
-      buoy.position.set(x, -0.6, 0);
-      this.scene.add(buoy);
+      }
     }
 
     for (const team of [0, 1]) {
@@ -75,7 +68,7 @@ class CannonVolley extends Minigame {
           p.character.rotation.y = team === 0 ? Math.PI : 0;
           p.data.cooldown = 0.5;
           p.data.role = i;
-          const cannon = toonMesh(new THREE.CylinderGeometry(0.16, 0.22, 0.8, 10), Palette.ink, { outline: 0.02 });
+          const cannon = handCannon(PAINT[team]);
           cannon.rotation.x = Math.PI / 2;
           cannon.position.set(0.4, 0.9, 0.35);
           p.character.add(cannon);
@@ -101,9 +94,11 @@ class CannonVolley extends Minigame {
 
   private fire(p: MinigamePlayer): void {
     const side = p.team === 0 ? 1 : -1;
-    const mesh = toonMesh(new THREE.SphereGeometry(0.3, 14, 10), Palette.ink, { outline: 0.02 });
+    const mesh = ironShot();
     mesh.position.set(p.character.position.x, 0.9, p.character.position.z - side * 0.8);
     this.scene.add(mesh);
+    this.sparks.burst(mesh.position, [0xffc04a, 0xfff0c0], 12, { speed: 3, life: 0.35, size: 0.07 });
+    this.smoke.burst(mesh.position, [0xffffff, 0xd8d4e4], 6, { speed: 1.4, up: 1, life: 0.7, size: 0.3 });
     this.balls.push({ mesh, dir: -side, team: p.team });
     p.data.cooldown = COOLDOWN;
     this.game.audio.play('boom');
@@ -170,6 +165,7 @@ class CannonVolley extends Minigame {
         if (d < 0.75) {
           gone = true;
           p.character.setExpression('surprised');
+          this.sparks.burst(b.mesh.position, [0xffd98a, 0xffffff], 16, { speed: 4, life: 0.45, size: 0.07 });
           this.game.audio.play('jump');
           break;
         }
@@ -180,6 +176,7 @@ class CannonVolley extends Minigame {
         if (hit) {
           hit.popped = true;
           hit.mesh.visible = false;
+          this.scraps.burst(hit.mesh.position.clone().setY(2), [PAINT[hit.team], 0xfff4dc], 26, { speed: 5, sphere: true, size: 0.15, life: 1.2 });
           this.game.audio.play('star');
           this.renderScore();
         }
@@ -199,6 +196,18 @@ class CannonVolley extends Minigame {
         return;
       }
     }
+  }
+
+  animate(dt: number): void {
+    super.animate(dt);
+    this.scenery(this.t);
+    for (const b of this.balls) {
+      b.mesh.rotation.x += b.dir * dt * 7;
+      if (Math.random() < 0.5) this.smoke.burst(b.mesh.position, [0xf4f0fa], 1, { speed: 0.2, up: 0.4, life: 0.5, size: 0.2 });
+    }
+    this.smoke.update(dt);
+    this.sparks.update(dt);
+    this.scraps.update(dt);
   }
 
   protected standing(p: MinigamePlayer): number | number[] {
