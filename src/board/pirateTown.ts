@@ -218,7 +218,7 @@ export function lampPost(): { group: THREE.Group; glow: THREE.Sprite } {
 const flameModel = (): Model => {
   const m = new Model();
   const drop = (r: number, h: number) => new THREE.LatheGeometry(Array.from({ length: 12 }, (_, i) => new THREE.Vector2(Math.max(0.001, Math.sin((i / 11) ** 0.62 * Math.PI) * r * (1 - i / 14)), (i / 11) * h)), 14);
-  m.add(drop(0.16, 0.58), 0xff5200, { glow: 0.55 });
+  m.add(drop(0.16, 0.58), 0xff7410, { glow: 0.35 });
   m.add(drop(0.1, 0.42), 0xffb410, { glow: 0.7, at: [0, 0.01, 0.045] });
   return m;
 };
@@ -449,13 +449,13 @@ export function lighthouse(): { group: THREE.Group; beam: THREE.Object3D } {
   l.add(glow);
   const pivot = new THREE.Group();
   pivot.position.y = top;
-  // A beam that fades out along its length.
+  // A beam that fades out along its length and toward its edges.
   const geo = new THREE.CylinderGeometry(0.12, 1.5, 13, 24, 1, true).translate(0, -6.5, 0).rotateZ(Math.PI / 2);
   const shaft = new THREE.Mesh(
     geo,
     new THREE.ShaderMaterial({
-      vertexShader: 'varying float vK; void main() { vK = uv.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'varying float vK; void main() { gl_FragColor = vec4(vec3(1.0, 0.88, 0.6), vK * vK * 0.3); }',
+      vertexShader: 'varying float vK; varying vec3 vN; varying vec3 vP; void main() { vK = uv.y; vN = normalMatrix * normal; vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p; }',
+      fragmentShader: 'varying float vK; varying vec3 vN; varying vec3 vP; void main() { float soft = abs(dot(normalize(vN), normalize(vP))); gl_FragColor = vec4(vec3(1.0, 0.88, 0.6), vK * vK * soft * soft * 0.2); }',
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,

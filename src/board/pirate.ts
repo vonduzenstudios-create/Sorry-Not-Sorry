@@ -959,7 +959,7 @@ export function pirateCove(): BoardDef {
     rules: (ctx) => coveRules(ctx, layout, { setLevel, setFlotsam: (ids) => setFlotsam(ctx.scene, ctx.spaces, ids) }),
     happening: {
       title: 'Cannon blast!',
-      description: 'The ship fires you to another island!',
+      description: 'The flagship fires you clear across the cove!',
       style: 'launch',
     },
   };
