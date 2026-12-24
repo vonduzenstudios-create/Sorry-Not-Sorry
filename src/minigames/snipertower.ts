@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { sniperTheme } from '../audio/songs/towerThemes';
-import { Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { toon } from '../render/toon';
 import { face, moveAnim, scorePanel, separate, stick } from './common';
+import { blobGeometry, Burst, daylight } from './landscape';
+import { makeBlaster, makeClutter, makeCover, makeDesk, makePellet, makeTower } from './snipertowerProps';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const HALF_X = 6.2;
@@ -80,6 +80,9 @@ class SniperTower extends Minigame {
   private cpuErr = new THREE.Vector3();
   private board!: HTMLDivElement;
   private paint = 0xff5fa2;
+  private wet = toon(0xff5fa2, { roughness: 0.07 });
+  private spray!: Burst;
+  private splatCount = 0;
 
   private get solo(): MinigamePlayer {
     return this.players.find((p) => p.team === 0)!;
@@ -91,44 +94,22 @@ class SniperTower extends Minigame {
 
   protected setup(): void {
     this.paint = this.solo.character.def.colors.accent;
-    arenaBasics(this.scene, [0x8fc4ff, 0xfff0d8], 0x9fe3a8, -0.5);
-    const yard = toonMesh(new THREE.BoxGeometry(HALF_X * 2 + 1, 0.6, 22), 0xf2dcae, { outline: 0.05 });
-    yard.position.set(0, -0.3, 0);
-    this.scene.add(yard);
-    const goal = new THREE.Mesh(new THREE.PlaneGeometry(HALF_X * 2, 0.5), new THREE.MeshBasicMaterial({ color: Palette.green }));
-    goal.rotation.x = -Math.PI / 2;
-    goal.position.set(0, 0.01, GOAL_Z);
-    this.scene.add(goal);
-    const start = goal.clone();
-    start.material = new THREE.MeshBasicMaterial({ color: Palette.cream });
-    start.position.z = START_Z + 0.6;
-    this.scene.add(start);
-
-    // Tower: striped wooden column with a crow's nest on top.
-    const tower = toonMesh(new THREE.CylinderGeometry(1.1, 1.5, 3.6, 12), 0xc98a5a, { outline: 0.05 });
-    tower.position.set(0, 1.8, TOWER_Z);
-    const nest = toonMesh(new THREE.CylinderGeometry(1.6, 1.3, 0.7, 14), Palette.butter, { outline: 0.04 });
-    nest.position.set(0, 3.7, TOWER_Z);
-    this.scene.add(tower, nest);
-    const pole = toonMesh(new THREE.CylinderGeometry(0.06, 0.06, 2.2, 6), Palette.ink, { outline: false });
-    pole.position.set(1.2, 5, TOWER_Z - 0.6);
-    const flag = toonMesh(new THREE.BoxGeometry(0.9, 0.55, 0.04), Palette.coral, { outline: 0.02 });
-    flag.position.set(1.65, 5.75, TOWER_Z - 0.6);
-    this.scene.add(pole, flag);
-    const door = toonMesh(new THREE.BoxGeometry(1, 1.5, 0.1), 0x6a4a3a, { outline: 0.02 });
-    door.position.set(0, 0.75, TOWER_Z + 1.35);
-    this.scene.add(door);
-
-    for (const [x, z, w] of COVER) {
-      const crate = toonMesh(new THREE.BoxGeometry(w, COVER_H, COVER_D), 0xd9a066, { outline: 0.04 });
-      crate.position.set(x, COVER_H / 2, z);
-      const slat = toonMesh(new THREE.BoxGeometry(w + 0.02, 0.16, COVER_D + 0.02), 0xa8703e, { outline: false });
-      slat.position.set(x, COVER_H * 0.7, z);
-      this.scene.add(crate, slat);
-    }
+    this.wet.color.setHex(this.paint);
+    daylight(this.scene, { top: 0xf2d8b8, bottom: 0xb8886a, clouds: 0, sun: [9, 13, 5], sunColor: 0xffe8c4, intensity: 3.1, reach: 17, center: [0, 0, -1], fill: [0xdce8ff, 0xb0704a, 0.6] });
+    this.scene.add(makeDesk({ halfX: HALF_X + 0.5, halfZ: 11, start: START_Z + 0.6, goal: GOAL_Z }), makeTower(TOWER_Z, this.paint), makeClutter());
+    COVER.forEach(([x, z, w], i) => {
+      const cover = makeCover(i, w, COVER_H, COVER_D);
+      cover.position.set(x, 0, z);
+      this.scene.add(cover);
+    });
+    this.spray = new Burst(new THREE.IcosahedronGeometry(1, 1), toon(0xffffff, { roughness: 0.08 }), 160, 16, 0.03);
+    this.scene.add(this.spray.mesh);
 
     const solo = this.solo;
     solo.character.position.set(0, 4.05, TOWER_Z);
+    const blaster = makeBlaster(this.paint);
+    blaster.rotation.x = Math.PI / 2;
+    solo.character.rig.handR?.add(blaster);
     this.runners.forEach((p, i) => {
       p.data.vel = new THREE.Vector3();
       p.data.stun = 0;
@@ -143,7 +124,7 @@ class SniperTower extends Minigame {
     // Crosshair: ring plus four ticks.
     this.reticle = new THREE.Group();
     const mat = new THREE.MeshBasicMaterial({ color: this.paint });
-    const ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.6, 28), mat);
+    const ringMesh = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.6, 56), mat);
     this.reticle.add(ringMesh);
     for (let i = 0; i < 4; i++) {
       const tick = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.35), mat);
@@ -155,8 +136,8 @@ class SniperTower extends Minigame {
     this.reticle.rotation.x = -Math.PI / 2;
     this.scene.add(this.reticle);
 
-    this.camera.position.set(0, 21, 18);
-    this.camera.lookAt(0, 0, -2.2);
+    this.camera.position.set(0, 22, 18.6);
+    this.camera.lookAt(0, 0, -3);
     this.board = scorePanel(this.overlay);
     // The tower stands top-center, so the hearts go along the bottom instead.
     this.board.style.top = 'auto';
@@ -172,7 +153,7 @@ class SniperTower extends Minigame {
     const pos = MUZZLE.clone();
     const to = this.aim.clone();
     const dist = pos.distanceTo(to);
-    const mesh = toonMesh(new THREE.SphereGeometry(0.2, 10, 8), this.paint, { outline: 0.02 });
+    const mesh = makePellet(this.paint);
     mesh.position.copy(pos);
     this.scene.add(mesh);
     this.shots.push({ mesh, pos, vel: to.sub(pos).multiplyScalar(SHOT_SPEED / dist), left: dist / SHOT_SPEED });
@@ -264,9 +245,12 @@ class SniperTower extends Minigame {
   }
 
   private splat(at: THREE.Vector3, size = 0.55): void {
-    const s = new THREE.Mesh(new THREE.CircleGeometry(size, 14), new THREE.MeshBasicMaterial({ color: this.paint }));
-    s.rotation.x = -Math.PI / 2;
-    s.position.set(at.x, 0.02 + this.splats.length * 0.0004, at.z);
+    const s = new THREE.Mesh(blobGeometry(this.splatCount % 7, 0.05), this.wet);
+    s.receiveShadow = true;
+    s.rotation.y = this.splatCount++ * 1.7;
+    s.scale.set(size * 1.25, 1, size * 1.25);
+    s.position.set(at.x, 0.002 + this.splats.length * 0.0004, at.z);
+    this.spray.emit(at, 16, { color: this.paint, speed: 2.6, up: 3, size: 0.075, life: 0.6 });
     this.scene.add(s);
     this.splats.push(s);
     if (this.splats.length > 40) this.scene.remove(this.splats.shift()!);
@@ -281,9 +265,10 @@ class SniperTower extends Minigame {
     c.position.z = Math.min(START_Z, c.position.z + KNOCKBACK);
     pushOut(c.position);
     // A blob of paint stuck where it landed.
-    const blob = toonMesh(new THREE.SphereGeometry(0.22, 10, 8), this.paint, { outline: false });
+    const blob = makePellet(this.paint);
+    this.spray.emit(at, 30, { color: this.paint, speed: 4, up: 3, size: 0.09, life: 0.7 });
     blob.position.set(at.x - c.position.x, Math.max(0.4, at.y), 0.25);
-    blob.scale.set(1.2, 0.8, 0.5);
+    blob.scale.set(1.5, 1.1, 0.6);
     c.add(blob);
     c.setExpression('surprised');
     this.game.audio.play('pop');
@@ -355,6 +340,7 @@ class SniperTower extends Minigame {
           done = true;
         } else if (blocked(s.pos)) {
           this.game.audio.play('select');
+          this.spray.emit(s.pos, 18, { color: this.paint, speed: 3, up: 2, size: 0.08, life: 0.6 });
           done = true;
         }
       }
@@ -378,6 +364,13 @@ class SniperTower extends Minigame {
     this.reticle.rotation.z += dt * 1.5;
     const k = 1 + (this.cool > 0 ? 0.25 * (this.cool / COOLDOWN) : 0);
     this.reticle.scale.setScalar(k);
+    this.spray.update(dt);
+    // Blaster up, following the crosshair.
+    const { rig, pose } = this.solo.character;
+    if (pose === 'idle' && rig.handR) {
+      rig.armR.rotation.x = -1.25 - (this.cool > COOLDOWN - 0.12 ? 0.3 : 0);
+      if (rig.elbowR) rig.elbowR.rotation.x = -0.1;
+    }
   }
 
   protected standing(p: MinigamePlayer): number | number[] {

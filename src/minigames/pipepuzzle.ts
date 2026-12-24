@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import type { Song } from '../audio/sequencer';
 import type { Rng } from '../core/rng';
-import { css, Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
+import { css } from '../render/palette';
+import { bevelBox, bevelCylinder } from '../render/refine';
+import type { V3 } from '../render/sculpt';
+import { toon } from '../render/toon';
 import { dirPressed, scorePanel, type Dir } from './common';
+import { barrel, brass, BRASS, buildSet, crate, dice, glowLight, hoop, iron, IRON, light, Motes, rich, type Stage } from './stagecraft';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const ROWS = 5;
@@ -13,8 +15,8 @@ const TILE = 1.1;
 const GRID_X = 5;
 const NEEDED = 3;
 const FLOW_TIME = 0.9;
-const PIPE = 0xc9c0d8;
-const WATER = 0x4fb8f0;
+const COPPER = 0xd07a42;
+const WATER = 0x18a0f4;
 
 /** Openings as bits, clockwise from the top of the screen. */
 const UP = 1;
@@ -173,6 +175,194 @@ function flowFrom(masks: number[][]): { cells: [number, number][]; done: boolean
   return { cells, done: false };
 }
 
+const copper = { metalness: 0.6, roughness: 0.28 } as const;
+
+/** Copper when dry; when wet the whole pipe glows with water. */
+function fillPipe(mat: THREE.MeshStandardMaterial, wet: boolean): void {
+  mat.color.setHex(wet ? WATER : COPPER);
+  mat.emissive.setHex(wet ? 0x0a5cc0 : 0x000000);
+  mat.metalness = wet ? 0 : copper.metalness;
+  mat.roughness = wet ? 0.08 : copper.roughness;
+}
+
+const PIPE_Y = 0.3;
+
+/** The water-carrying part of a piece: up-down, or bending from up to right. */
+function tubeModel(m: Stage, bend: boolean): void {
+  if (bend) m.rough(new THREE.TorusGeometry(TILE / 2, 0.155, 18, 28, Math.PI / 2), 0xffffff, { at: [TILE / 2, PIPE_Y, -TILE / 2], rot: [Math.PI / 2, 0, Math.PI / 2], roughness: 0.2 });
+  else m.rough(new THREE.CylinderGeometry(0.155, 0.155, TILE - 0.02, 28, 1), 0xffffff, { at: [0, PIPE_Y, 0], rot: [Math.PI / 2, 0, 0], roughness: 0.2 });
+}
+
+/** Enamel plate on a turntable, with the brass collars that hold the pipe. */
+function plateModel(m: Stage, bend: boolean): void {
+  m.add(new THREE.BoxGeometry(TILE * 0.95, 0.12, TILE * 0.95), 0x2a4a5e, { at: [0, 0.06, 0], roughness: 0.32 });
+  m.add(new THREE.CylinderGeometry(0.42, 0.44, 0.05, 40), 0x3c6880, { at: [0, 0.125, 0], roughness: 0.28 });
+  m.rough(new THREE.TorusGeometry(0.43, 0.018, 8, 40), BRASS, { at: [0, 0.145, 0], rot: [Math.PI / 2, 0, 0], ...brass });
+  for (const x of [-1, 1]) for (const z of [-1, 1]) m.rough(new THREE.SphereGeometry(0.045, 12, 8), BRASS, { at: [x * 0.42, 0.125, z * 0.42], scale: [1, 0.5, 1], ...brass });
+  const collar = (x: number, z: number, turn: number, w = 0.1, r = 0.205) => m.rough(bevelCylinder(r, r, w, 28, 0.02, 1), BRASS, { at: [x, PIPE_Y, z], rot: [Math.PI / 2, 0, turn], ...brass });
+  collar(0, -TILE / 2 + 0.07, 0);
+  if (bend) {
+    collar(TILE / 2 - 0.07, 0, Math.PI / 2);
+    const k = (TILE / 2) * (1 - Math.SQRT1_2);
+    collar(k, -k, Math.PI / 4, 0.07, 0.185);
+  } else {
+    collar(0, TILE / 2 - 0.07, 0);
+    collar(0, 0, 0, 0.16, 0.19);
+  }
+  // Saddle and wing nut.
+  const [sx, sz] = bend ? [0.17, -0.17] : [0, 0];
+  m.add(new THREE.BoxGeometry(0.2, 0.2, 0.2), IRON, { at: [sx, 0.19, sz], ...iron });
+}
+
+/** One team's bench: enamel tray, feed valve at the top left, tank stand at the bottom right. */
+function trayModel(m: Stage, color: number): void {
+  const [w, d] = [COLS * TILE, ROWS * TILE];
+  m.add(new THREE.BoxGeometry(w + 0.1, 0.06, d + 0.1), 0x1a2a38, { at: [0, -0.01, 0], roughness: 0.5 });
+  for (const s of [-1, 1]) {
+    m.add(new THREE.BoxGeometry(w + 0.62, 0.26, 0.26), color, { at: [0, 0.1, s * (d / 2 + 0.18)], roughness: 0.18 });
+    m.add(new THREE.BoxGeometry(0.26, 0.26, d + 0.62), color, { at: [s * (w / 2 + 0.18), 0.1, 0], roughness: 0.18 });
+    for (const z of [-1, 1]) {
+      m.add(new THREE.CylinderGeometry(0.25, 0.27, 0.36, 28), BRASS, { at: [s * (w / 2 + 0.18), 0.14, z * (d / 2 + 0.18)], ...brass });
+      m.add(new THREE.SphereGeometry(0.12, 20, 14), color, { at: [s * (w / 2 + 0.18), 0.34, z * (d / 2 + 0.18)], roughness: 0.12 });
+    }
+    for (let i = 0; i < 7; i++) m.rough(new THREE.SphereGeometry(0.045, 12, 8), BRASS, { at: [((i + 0.5) / 7 - 0.5) * w, 0.235, s * (d / 2 + 0.18)], scale: [1, 0.6, 1], ...brass });
+  }
+  // Feed: a pillar valve with a spoked wheel, already full of water.
+  const inZ = -((ROWS - 1) / 2) * TILE;
+  const tapX = -(COLS / 2) * TILE - 0.85;
+  m.add(new THREE.CylinderGeometry(0.34, 0.42, 0.14, 32), IRON, { at: [tapX, 0.07, inZ], ...iron });
+  m.add(new THREE.CylinderGeometry(0.25, 0.29, 0.75, 32), color, { at: [tapX, 0.48, inZ], roughness: 0.18 });
+  m.add(new THREE.SphereGeometry(0.265, 28, 18), color, { at: [tapX, 0.85, inZ], scale: [1, 0.6, 1], roughness: 0.18 });
+  for (const y of [0.18, 0.8]) m.add(new THREE.TorusGeometry(0.275, 0.035, 10, 32), BRASS, { at: [tapX, y, inZ], rot: [Math.PI / 2, 0, 0], ...brass });
+  m.add(new THREE.CylinderGeometry(0.05, 0.05, 0.25, 16), BRASS, { at: [tapX, 1.07, inZ], ...brass });
+  m.add(new THREE.TorusGeometry(0.29, 0.045, 12, 36), 0xe03a34, { at: [tapX, 1.18, inZ], rot: [Math.PI / 2, 0, 0], roughness: 0.2 });
+  for (let i = 0; i < 3; i++) m.add(new THREE.CylinderGeometry(0.026, 0.026, 0.56, 12), 0xe03a34, { at: [tapX, 1.18, inZ], rot: [Math.PI / 2, 0, (i * Math.PI) / 3], roughness: 0.2 });
+  const joint = (x0: number, x1: number, z: number, c: number, wet: boolean) => {
+    m.add(new THREE.CylinderGeometry(0.155, 0.155, x1 - x0, 28), c, { at: [(x0 + x1) / 2, PIPE_Y, z], rot: [0, 0, Math.PI / 2], ...(wet ? { roughness: 0.08, glow: 0.35 } : copper) });
+    for (const x of [x0 + 0.05, x1 - 0.05]) m.add(new THREE.CylinderGeometry(0.215, 0.215, 0.1, 30), BRASS, { at: [x, PIPE_Y, z], rot: [0, 0, Math.PI / 2], ...brass });
+  };
+  joint(tapX + 0.2, -(COLS / 2) * TILE, inZ, WATER, true);
+  // Tank stand, caps and fill marks: one per solved puzzle.
+  const outZ = ((ROWS - 1) / 2) * TILE;
+  const tankX = (COLS / 2) * TILE + 0.95;
+  joint((COLS / 2) * TILE, tankX - 0.45, outZ, COPPER, false);
+  m.put([tankX, 0, outZ - 0.3], 0, 1, () => {
+    m.add(new THREE.CylinderGeometry(0.66, 0.74, 0.16, 40), color, { at: [0, 0.08, 0], roughness: 0.18 });
+    m.add(new THREE.TorusGeometry(0.57, 0.06, 12, 44), BRASS, { at: [0, 0.18, 0], rot: [Math.PI / 2, 0, 0], ...brass });
+    m.add(new THREE.TorusGeometry(0.56, 0.065, 12, 44), BRASS, { at: [0, 2.0, 0], rot: [Math.PI / 2, 0, 0], ...brass });
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.78;
+      m.add(new THREE.CylinderGeometry(0.035, 0.035, 1.85, 14), BRASS, { at: [Math.cos(a) * 0.59, 1.08, Math.sin(a) * 0.59], ...brass });
+    }
+    for (let i = 1; i <= NEEDED; i++) m.rough(new THREE.TorusGeometry(0.562, 0.018, 8, 40), i === NEEDED ? 0xffd23f : 0xffffff, { at: [0, 0.15 + (i / NEEDED) * 1.7, 0], rot: [Math.PI / 2, 0, 0], glow: 0.5 });
+  });
+}
+
+/** Riveted boiler standing 3 units tall, with a firebox glowing at the bottom. */
+function boiler(m: Stage, color: number): void {
+  m.add(new THREE.CylinderGeometry(1.25, 1.25, 2.2, 56), color, { at: [0, 1.4, 0], ...copper });
+  m.rough(new THREE.SphereGeometry(1.25, 56, 20, 0, Math.PI * 2, 0, Math.PI / 2), color, { at: [0, 2.5, 0], scale: [1, 0.55, 1], ...copper });
+  m.add(new THREE.CylinderGeometry(1.36, 1.44, 0.35, 48), IRON, { at: [0, 0.17, 0], ...iron });
+  for (const y of [0.5, 1.45, 2.42]) {
+    m.add(new THREE.CylinderGeometry(1.29, 1.29, 0.16, 56), BRASS, { at: [0, y, 0], ...brass });
+    for (let i = 0; i < 26; i++) m.rough(new THREE.SphereGeometry(0.04, 10, 8), 0xc88a2c, { at: [Math.cos(i * 0.2417) * 1.3, y, Math.sin(i * 0.2417) * 1.3], ...brass });
+  }
+  m.add(new THREE.CylinderGeometry(0.42, 0.42, 0.12, 36), IRON, { at: [0, 0.98, 1.25], rot: [Math.PI / 2, 0, 0], ...iron });
+  m.rough(new THREE.CylinderGeometry(0.32, 0.32, 0.03, 32), 0xff7a1e, { at: [0, 0.98, 1.32], rot: [Math.PI / 2, 0, 0], glow: 2 });
+  for (let i = -2; i <= 2; i++) m.add(new THREE.BoxGeometry(0.045, 0.62, 0.05), IRON, { at: [i * 0.13, 0.98, 1.35], ...iron });
+  m.put([0, 1.95, 1.24], 0, 1, () => gauge(m, 0.7));
+  m.add(new THREE.CylinderGeometry(0.2, 0.26, 0.5, 28), BRASS, { at: [0, 3.3, 0], ...brass });
+  m.add(new THREE.SphereGeometry(0.17, 22, 16), 0xe03a34, { at: [0, 3.62, 0], roughness: 0.15 });
+}
+
+/** Round pressure dial facing +z, radius about 0.4. */
+function gauge(m: Stage, needle: number): void {
+  m.add(new THREE.CylinderGeometry(0.36, 0.36, 0.12, 40), BRASS, { at: [0, 0, 0.05], rot: [Math.PI / 2, 0, 0], ...brass });
+  m.rough(new THREE.CylinderGeometry(0.3, 0.3, 0.02, 36), 0xfaf2e0, { at: [0, 0, 0.115], rot: [Math.PI / 2, 0, 0], roughness: 0.2 });
+  for (let i = 0; i < 9; i++) {
+    const a = -2.2 + (i / 8) * 4.4;
+    m.rough(new THREE.BoxGeometry(0.02, 0.07, 0.01), i > 5 ? 0xe03a34 : 0x2a2a3a, { at: [Math.sin(a) * 0.24, Math.cos(a) * 0.24, 0.13], rot: [0, 0, -a] });
+  }
+  m.rough(new THREE.BoxGeometry(0.03, 0.24, 0.012), 0xe03a34, { at: [Math.sin(needle) * 0.09, Math.cos(needle) * 0.09, 0.14], rot: [0, 0, -needle] });
+}
+
+/** Waterworks yard: slate brick floor, boilers and a tangle of pipework along the back. */
+function yardSet(m: Stage): void {
+  // Herringbone brick, each one its own shade.
+  m.rough(new THREE.BoxGeometry(44, 0.1, 30), 0x333a4c, { at: [0, -0.115, 0], finish: 'stone' });
+  const r = dice(17);
+  const tones = [0x5b6780, 0x525d75, 0x66728c, 0x4b556c, 0x5f6a7c];
+  const along = bevelBox(0.85, 0.1, 0.41, 0.03, 1);
+  const across = bevelBox(0.41, 0.1, 0.85, 0.03, 1);
+  for (let i = -17; i <= 17; i++) {
+    for (let j = -14; j <= 11; j++) {
+      const flat = (((i + j) % 2) + 2) % 2 === 0;
+      const x = i * 0.88;
+      const z = j * 0.88;
+      if (Math.abs(x) > 15.5 || z < -8.6 || z > 8) continue;
+      for (const k of [-0.22, 0.22]) m.rough(flat ? along : across, tones[Math.floor(r() * 5)], { at: flat ? [x, -0.075 + r(0, 0.012), z + k] : [x + k, -0.075 + r(0, 0.012), z], finish: 'stone', roughness: 0.7 });
+    }
+  }
+  for (const [x, z] of [[0, 1.3], [-10.8, -1.4], [10.9, 0.6]]) {
+    m.add(new THREE.CylinderGeometry(0.5, 0.5, 0.07, 36), IRON, { at: [x, -0.02, z], ...iron });
+    for (let i = -3; i <= 3; i++) m.rough(new THREE.BoxGeometry(0.05, 0.02, Math.sqrt(0.18 - (i * 0.115) ** 2 * 0.95) * 1.9), 0x14141c, { at: [x + i * 0.115, 0.02, z] });
+  }
+  for (const [x, c] of [[-6.8, 0xc4693a], [6.8, 0xc4693a], [-11.6, 0x3a7f86], [11.6, 0x3a7f86]]) m.put([x, 0, -6.9], 0, 1, () => boiler(m, c));
+  // Pipe runs linking them, with flanges and valves.
+  const run = (pts: V3[], rad: number, c: number) => {
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [new THREE.Vector3(...pts[i - 1]), new THREE.Vector3(...pts[i])];
+      const d = b.clone().sub(a);
+      const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()));
+      const rot: V3 = [e.x, e.y, e.z];
+      m.add(new THREE.CylinderGeometry(rad, rad, d.length(), 26), c, { at: a.clone().add(b).multiplyScalar(0.5).toArray() as V3, rot, ...copper });
+      m.add(new THREE.SphereGeometry(rad * 1.12, 24, 16), c, { at: pts[i], ...copper });
+      for (const t of [0.14, 0.86]) m.add(new THREE.CylinderGeometry(rad * 1.4, rad * 1.4, 0.1, 28), BRASS, { at: a.clone().lerp(b, t).toArray() as V3, rot, ...brass });
+    }
+  };
+  run([[-5.5, 1.9, -7.2], [-2.6, 1.9, -7.2], [-2.6, 0.7, -7.2], [2.6, 0.7, -7.2], [2.6, 1.9, -7.2], [5.5, 1.9, -7.2]], 0.2, 0xd07a42);
+  run([[-10.3, 1.1, -7], [-8, 1.1, -7]], 0.24, 0xb8c0cc);
+  run([[10.3, 1.1, -7], [8, 1.1, -7]], 0.24, 0xb8c0cc);
+  for (const x of [-15, 15]) run([[x, 0, -7.5], [x, 0.5, -7.5], [x, 0.5, 7.5]], 0.3, 0x3a8f96);
+  m.put([0, 1.75, -7.2], 0, 1.6, () => {
+    m.add(new THREE.CylinderGeometry(0.07, 0.09, 0.62, 18), BRASS, { at: [0, -0.35, 0], ...brass });
+    gauge(m, -0.6);
+  });
+  for (const x of [-1.6, 1.6]) {
+    m.add(new THREE.TorusGeometry(0.34, 0.05, 12, 36), 0xe03a34, { at: [x, 1.12, -7.1], rot: [Math.PI / 2 - 0.3, 0, 0], roughness: 0.18 });
+    for (let i = 0; i < 3; i++) m.add(new THREE.CylinderGeometry(0.03, 0.03, 0.66, 12), 0xe03a34, { at: [x, 1.12, -7.1], rot: [Math.PI / 2 - 0.3, 0, (i * Math.PI) / 3], roughness: 0.18 });
+    m.add(new THREE.CylinderGeometry(0.05, 0.05, 0.4, 14), BRASS, { at: [x, 0.95, -7.14], ...brass });
+  }
+  // Workshop clutter.
+  for (let i = 0; i < 14; i++) m.add(new THREE.TorusGeometry(0.72 - (i % 4) * 0.13, 0.065, 10, 40), i % 2 ? 0x2f9a62 : 0x278553, { at: [4.6, 0.05 + Math.floor(i / 4) * 0.11, 5.3], rot: [Math.PI / 2, 0, i], roughness: 0.35 });
+  m.tube([[5.3, 0.06, 5.3], [5.9, 0.06, 4.6], [6.4, 0.06, 4.9], [6.2, 0.06, 5.5]], 0.065, 0x2f9a62, { roughness: 0.35 }, 10, 40);
+  m.add(new THREE.ConeGeometry(0.11, 0.4, 20), BRASS, { at: [6.12, 0.1, 5.75], rot: [Math.PI / 2 + 0.1, 0, 0.2], ...brass });
+  m.put([-9.3, 0, 5.1], 0.3, 1.2, () => barrel(m));
+  m.put([-8.1, 0, 5.6], 1.3, 1.1, () => barrel(m, [0x3a6f86, 0x356479]));
+  m.put([9.4, 0, 5.2], -0.25, 1.25, () => crate(m));
+  m.put([7.9, 0, 5.7], 0.35, 1.05, () => crate(m, 0x9a6a3c));
+  m.put([-4.2, 0, 5.1], 0.25, 1, () => toolbox(m));
+  m.put([0, 0, 3.4], 0, 1, () => {
+    // Spare bends stacked between the benches.
+    for (const [x, z, a] of [[-0.35, 0, 0.4], [0.4, 0.3, 2.1], [0.05, 0.75, 4]]) {
+      m.rough(new THREE.TorusGeometry(0.42, 0.14, 16, 28, Math.PI / 2), COPPER, { at: [x, 0.12, z], rot: [Math.PI / 2, 0, a], ...copper });
+      for (const e of [0, Math.PI / 2]) m.add(new THREE.CylinderGeometry(0.18, 0.18, 0.09, 26), BRASS, { at: [x + Math.cos(a + e) * 0.42, 0.12, z + Math.sin(a + e) * 0.42], rot: [Math.PI / 2, 0, a + e], ...brass });
+    }
+  });
+}
+
+function toolbox(m: Stage): void {
+  m.add(new THREE.BoxGeometry(1.5, 0.55, 0.75), 0xd8362e, { at: [0, 0.28, 0], roughness: 0.2, metalness: 0.2 });
+  m.add(new THREE.BoxGeometry(1.54, 0.1, 0.79), 0xa8241f, { at: [0, 0.58, 0], roughness: 0.2, metalness: 0.2 });
+  m.tube([[-0.4, 0.6, 0], [-0.36, 0.86, 0], [0.36, 0.86, 0], [0.4, 0.6, 0]], 0.045, 0xd8dee8, { metalness: 0.8, roughness: 0.2 });
+  // Wrench on the ground beside it.
+  m.put([0.2, 0.05, 1], 0.5, 1, () => {
+    m.add(new THREE.BoxGeometry(1.1, 0.09, 0.16), 0xc4ccd8, { finish: 'metal' });
+    m.add(new THREE.TorusGeometry(0.17, 0.07, 10, 28, 4.6), 0xc4ccd8, { at: [0.68, 0, 0], rot: [Math.PI / 2, 0, 0.85], finish: 'metal' });
+    m.add(new THREE.TorusGeometry(0.13, 0.06, 10, 28), 0xc4ccd8, { at: [-0.62, 0, 0], rot: [Math.PI / 2, 0, 0], finish: 'metal' });
+  });
+}
+
 /**
  * 2 vs 2 plumbing race. Both teams get the same scrambled pipe grid: turn the
  * pieces to run water from the tap to your tank. Fill it three times first to win.
@@ -183,6 +373,7 @@ class PipePuzzle extends Minigame {
   private teams: Team[] = [];
   private cursors = new Map<MinigamePlayer, Cursor>();
   private teamColors: number[] = [];
+  private bubbles: Motes[] = [];
   private board!: HTMLDivElement;
 
   private cellPos(team: Team, r: number, c: number): THREE.Vector3 {
@@ -190,50 +381,28 @@ class PipePuzzle extends Minigame {
   }
 
   protected setup(): void {
-    arenaBasics(this.scene, [0xa8e0e8, 0xf0fbff], 0x8fd3f0, -0.6);
+    light(this.scene, { sky: [0x3a5a8c, 0xffd2a0], clouds: 0.6, sun: 0xffe0b4, sunPower: 3.1, from: [6, 13, 5], fill: [0xc8dcff, 0x8a7a90, 0.55], reach: 16 });
+    this.scene.add(buildSet('pipe:yard', yardSet));
+    glowLight(this.scene, [-7, 2.2, -5.6], 0xff8a3c, 14, 7);
+    glowLight(this.scene, [7, 2.2, -5.6], 0xff8a3c, 14, 7);
     this.teamColors = [0, 1].map((t) => this.players.find((p) => p.team === t)!.character.def.colors.accent);
-    const ground = toonMesh(new THREE.BoxGeometry(22, 0.5, 11), Palette.grass, { outline: 0.05 });
-    ground.position.set(0, -0.45, -0.5);
-    this.scene.add(ground);
 
     for (const t of [0, 1]) {
       const x = (t === 0 ? -1 : 1) * GRID_X;
-      const slab = toonMesh(new THREE.BoxGeometry(COLS * TILE + 0.5, 0.3, ROWS * TILE + 0.5), this.teamColors[t], { outline: 0.04 });
-      slab.position.set(x, -0.15, 0);
-      this.scene.add(slab);
-      const pipeMat = toonMesh(new THREE.CylinderGeometry(0.16, 0.16, 1, 12), WATER, { outline: 0.02 });
-      // Tap feeding the top-left cell.
-      const tapZ = -((ROWS - 1) / 2) * TILE;
-      const inlet = pipeMat.clone();
-      inlet.rotation.z = Math.PI / 2;
-      inlet.scale.y = 0.8;
-      inlet.position.set(x - (COLS / 2) * TILE - 0.3, 0.3, tapZ);
-      const tap = toonMesh(new THREE.BoxGeometry(0.5, 0.9, 0.5), Palette.peach, { outline: 0.03 });
-      tap.position.set(x - (COLS / 2) * TILE - 0.75, 0.45, tapZ);
-      const wheel = toonMesh(new THREE.TorusGeometry(0.2, 0.05, 6, 14), Palette.coral, { outline: false });
-      wheel.rotation.x = Math.PI / 2;
-      wheel.position.set(tap.position.x, 0.95, tapZ);
-      // Tank at the bottom-right outlet.
-      const outZ = ((ROWS - 1) / 2) * TILE;
-      const outlet = pipeMat.clone();
-      outlet.rotation.z = Math.PI / 2;
-      outlet.scale.y = 0.8;
-      outlet.material = (outlet.material as THREE.Material).clone();
-      (outlet.material as THREE.MeshStandardMaterial).color.setHex(PIPE);
-      outlet.position.set(x + (COLS / 2) * TILE + 0.25, 0.3, outZ);
-      const glass = toonMesh(new THREE.CylinderGeometry(0.55, 0.55, 2, 20, 1, true), 0xe8f6ff, { outline: false, transparent: true, opacity: 0.45 });
-      const rim = toonMesh(new THREE.TorusGeometry(0.55, 0.05, 6, 24), this.teamColors[t], { outline: false });
-      rim.rotation.x = Math.PI / 2;
-      const tankX = x + (COLS / 2) * TILE + 0.95;
-      glass.position.set(tankX, 1, outZ - 0.3);
-      rim.position.set(tankX, 2, outZ - 0.3);
-      const foot = toonMesh(new THREE.CylinderGeometry(0.62, 0.62, 0.15, 20), this.teamColors[t], { outline: 0.03 });
-      foot.position.set(tankX, 0.07, outZ - 0.3);
-      const water = toonMesh(new THREE.CylinderGeometry(0.5, 0.5, 1, 20), WATER, { outline: false, transparent: true, opacity: 0.85 });
-      water.position.set(tankX, 0.15, outZ - 0.3);
+      const color = rich(this.teamColors[t]);
+      const tray = buildSet(`pipe:tray:${color}`, (m) => trayModel(m, color));
+      tray.position.x = x;
+      // Glass storage tank at the bottom-right outlet.
+      const at = new THREE.Vector3(x + (COLS / 2) * TILE + 0.95, 0, ((ROWS - 1) / 2) * TILE - 0.3);
+      const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 1.85, 48, 1, true), toon(0xd8f2ff, { transparent: true, opacity: 0.24, roughness: 0.04 }));
+      glass.position.copy(at).setY(1.08);
+      const water = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 1, 40), toon(WATER, { transparent: true, opacity: 0.88, roughness: 0.05, emissive: 0x0a4a90 }));
+      water.position.copy(at).setY(0.15);
       water.scale.y = 0.001;
-      this.scene.add(inlet, tap, wheel, outlet, foot, water, glass, rim);
+      this.scene.add(tray, water, glass);
+      const bubbles = new Motes(this.scene, 12, 0xd8f6ff, { min: [at.x - 0.25, 0.2, at.z - 0.25], max: [at.x + 0.25, 1.9, at.z + 0.25] }, 0.5, 0.03, false);
       this.teams.push({ puzzle: 0, solved: 0, tiles: [], flowing: 0, filled: 0, water, x });
+      this.bubbles.push(bubbles);
     }
 
     for (const t of [0, 1]) {
@@ -245,16 +414,14 @@ class PipePuzzle extends Minigame {
           p.character.position.set(team.x + (i === 0 ? -1.2 : 1.2), 0, -((ROWS + 1) / 2) * TILE - 0.6);
           p.character.rotation.y = 0;
           const mesh = new THREE.Group();
-          const s = TILE * (i === 0 ? 0.98 : 0.84);
-          const bar = (w: number, d: number, bx: number, bz: number) => {
-            const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), new THREE.MeshBasicMaterial({ color: p.character.def.colors.accent }));
-            m.position.set(bx, 0, bz);
-            mesh.add(m);
-          };
-          bar(s, 0.1, 0, -s / 2);
-          bar(s, 0.1, 0, s / 2);
-          bar(0.1, s, -s / 2, 0);
-          bar(0.1, s, s / 2, 0);
+          const s = TILE * (i === 0 ? 1.02 : 0.86);
+          const accent = p.character.def.colors.accent;
+          const mat = toon(accent, { roughness: 0.2 });
+          mat.emissive.setHex(accent).multiplyScalar(0.55);
+          const frame = new THREE.Mesh(hoop(s, s, 0.05), mat);
+          frame.castShadow = true;
+          frame.position.y = i === 0 ? 0.12 : 0.17;
+          mesh.add(frame);
           this.scene.add(mesh);
           const cur: Cursor = { r: i === 0 ? 0 : ROWS - 1, c: i === 0 ? 0 : COLS - 1, mesh, wait: 0.4 };
           this.cursors.set(p, cur);
@@ -279,22 +446,16 @@ class PipePuzzle extends Minigame {
     team.tiles = pz.start.map((row, r) =>
       row.map((mask, c) => {
         const group = new THREE.Group();
-        const base = toonMesh(new THREE.BoxGeometry(TILE * 0.92, 0.16, TILE * 0.92), Palette.cream, { outline: 0.02 });
-        base.position.y = 0.08;
-        group.add(base);
-        const mat = new THREE.MeshStandardMaterial({ color: PIPE });
-        const hub = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 8), mat);
-        hub.position.y = 0.3;
-        group.add(hub);
-        for (const b of BITS) {
-          if (!(mask & b)) continue;
-          const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, TILE / 2, 10), mat);
-          const [dr, dc] = STEP[b];
-          arm.position.set((dc * TILE) / 4, 0.3, (dr * TILE) / 4);
-          if (dc) arm.rotation.z = Math.PI / 2;
-          else arm.rotation.x = Math.PI / 2;
-          group.add(arm);
-        }
+        // Every piece is either a straight (up-down) or a bend (up-right), turned to match.
+        const bend = mask !== (UP | DOWN) && mask !== (LEFT | RIGHT);
+        const shape = bend ? UP | RIGHT : UP | DOWN;
+        const inner = new THREE.Group();
+        inner.rotation.y = -[0, 1, 2, 3].find((n) => rot(shape, n) === mask)! * (Math.PI / 2);
+        const mat = toon(COPPER, { metalness: 0.6, roughness: 0.28 });
+        const pipe = new THREE.Mesh(buildSet(`pipe:tube:${bend}`, (m) => tubeModel(m, bend)).geometry, mat);
+        pipe.castShadow = pipe.receiveShadow = true;
+        inner.add(buildSet(`pipe:plate:${bend}`, (m) => plateModel(m, bend)), pipe);
+        group.add(inner);
         group.position.copy(this.cellPos(team, r, c));
         this.scene.add(group);
         return { group, mat, mask, turns: 0 };
@@ -311,7 +472,7 @@ class PipePuzzle extends Minigame {
   private refreshFlow(team: Team): void {
     const { cells, done } = flowFrom(this.masks(team));
     const wet = new Set(cells.map(([r, c]) => r * COLS + c));
-    team.tiles.forEach((row, r) => row.forEach((t, c) => t.mat.color.setHex(wet.has(r * COLS + c) ? WATER : PIPE)));
+    team.tiles.forEach((row, r) => row.forEach((t, c) => fillPipe(t.mat, wet.has(r * COLS + c))));
     team.filled = cells.length;
     if (done && team.flowing <= 0) {
       team.flowing = FLOW_TIME;
@@ -399,6 +560,11 @@ class PipePuzzle extends Minigame {
 
   animate(dt: number): void {
     super.animate(dt);
+    this.bubbles.forEach((b, i) => {
+      // Bubbles only show once the tank is nearly full of water to rise through.
+      b.mesh.visible = this.teams[i].flowing > 0 || this.teams[i].solved >= NEEDED;
+      b.update(dt);
+    });
     for (const team of this.teams) {
       for (const row of team.tiles) {
         for (const tile of row) {
