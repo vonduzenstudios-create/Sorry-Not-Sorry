@@ -121,8 +121,8 @@ function parseCodes(s: string): { type: SpaceType; star: boolean }[] {
   return out;
 }
 
-/** Steps from `from` to `to` along the shortest route (BFS), or Infinity. */
-export function distance(spaces: Space[], from: number, to: number): number {
+/** Steps from `from` to `to` along the shortest route (BFS), or Infinity. `gates: false` keeps to paths that need no key. */
+export function distance(spaces: Space[], from: number, to: number, gates = true): number {
   const seen = new Map<number, number>([[from, 0]]);
   const queue = [from];
   while (queue.length) {
@@ -130,7 +130,7 @@ export function distance(spaces: Space[], from: number, to: number): number {
     const d = seen.get(id)!;
     if (id === to) return d;
     for (const n of spaces[id].next) {
-      if (!seen.has(n)) {
+      if (!seen.has(n) && (gates || !spaces[n].gate)) {
         seen.set(n, d + 1);
         queue.push(n);
       }
