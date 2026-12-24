@@ -1,4 +1,5 @@
 import { chaseTheme, tenseTheme } from '../audio/songs/minigame';
+import { ORIGINAL_THEMES } from '../audio/songs/originalThemes';
 import { Character } from '../characters/character';
 import type { Game } from '../core/game';
 import { Tasks } from '../core/tasks';
@@ -129,7 +130,7 @@ export class MinigameRunner {
     }
     big.textContent = 'GO!';
     game.audio.play('confirm');
-    game.audio.playSong(def.song ?? (def.kind === 'ffa' ? chaseTheme : tenseTheme));
+    game.audio.playSong(def.song ?? ORIGINAL_THEMES[def.id] ?? (def.kind === 'ffa' ? chaseTheme : tenseTheme));
 
     this.clock = document.createElement('div');
     this.clock.className = 'mg-clock panel';

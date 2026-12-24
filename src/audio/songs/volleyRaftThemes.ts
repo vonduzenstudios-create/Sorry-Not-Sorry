@@ -1,78 +1,80 @@
-import type { Song } from '../sequencer';
+import { arrange } from '../compose/arrange';
+import { styles } from '../compose/styles';
 
-const repeat = (bar: string, n: number) => Array(n).fill(bar).join(' ');
+/** Themes for Volley Bash and Raft Rally. */
 
-/** Volley Bash: sunny surf-rock shuffle in A, twangy pluck lead over a bouncing bass. */
-export const volleyTheme: Song = {
+/** Volley Bash: a sunny A major beach calypso. */
+export const volleyTheme = arrange({
   name: 'Volley Bash',
   bpm: 150,
-  stepsPerBeat: 4,
-  tracks: [
-    {
-      instrument: 'pluck',
-      volume: 0.3,
-      pattern: [
-        'E5 . E5 . C#5 . E5 . F#5 . E5 . C#5 . A4 .',
-        'D5 . D5 . B4 . D5 . E5 . D5 . B4 . . .',
-        'E5 . E5 . C#5 . E5 . A5 . G#5 . F#5 . E5 .',
-        'D5 . B4 . G#4 . B4 . A4 - - - . . . .',
-      ].join(' '),
+  key: 'A major',
+  style: styles.calypso,
+  intro: 'A E',
+  form: 'ABAB',
+  sections: {
+    A: {
+      chords: 'A F#m Bm E A F#m Bm,E A',
+      melody: [
+        'C#5 E5 - A5 - E5 C#5 -',
+        'F#5 - A5 - - C#6 - -',
+        'D6 - C#6 - B5 - F#5 -',
+        'G#5 - - E5 - - B4 -',
+        'C#5 E5 - A5 - C#6 A5 -',
+        'F#5 - - A5 - C#6 - -',
+        'B5 - D6 - B5 - G#5 -',
+        'A5 - - - - - . .',
+      ].join(' | '),
     },
-    {
-      instrument: 'bass',
-      volume: 0.42,
-      pattern: [
-        'A2 . A2 . C#3 . E3 . A2 . A2 . E3 . C#3 .',
-        'D2 . D2 . F#2 . A2 . D2 . D2 . A2 . F#2 .',
-        'A2 . A2 . C#3 . E3 . F#2 . F#2 . A2 . C#3 .',
-        'E2 . E2 . G#2 . B2 . A2 . E2 . A2 . . .',
-      ].join(' '),
+    B: {
+      chords: 'D E C#m F#m D E A E',
+      melody: [
+        'F#5 - A5 - D6 - - F#5',
+        'G#5 - B5 - E6 - - -',
+        'E6 - - C#6 - G#5 - -',
+        'A5 - - F#5 - C#5 - -',
+        'D5 - F#5 - A5 - - D6',
+        'B5 - G#5 - E5 - B5 -',
+        'A5 - C#6 - E6 - C#6 -',
+        'B5 - - - G#5 - E5 -',
+      ].join(' | '),
     },
-    {
-      instrument: 'square',
-      volume: 0.07,
-      pattern: [
-        repeat('. . C#4 . . . C#4 . . . C#4 . . . C#4 .', 1),
-        repeat('. . D4 . . . D4 . . . D4 . . . D4 .', 1),
-        repeat('. . C#4 . . . C#4 . . . F#4 . . . F#4 .', 1),
-        repeat('. . E4 . . . E4 . . . C#4 . . . C#4 .', 1),
-      ].join(' '),
-    },
-    { instrument: 'kick', volume: 0.6, pattern: repeat('x . . . . . x . x . . . . . . .', 4) },
-    { instrument: 'snare', volume: 0.22, pattern: repeat('. . . . x . . . . . . . x . . x', 4) },
-    { instrument: 'hat', volume: 0.07, pattern: repeat('x . x x x . x x x . x x x . x x', 4) },
-  ],
-};
+  },
+});
 
-/** Raft Rally: rowing chant in D, steady tom-like kick on every stroke and a hearty reed call. */
-export const raftTheme: Song = {
+/** Raft Rally: a hearty D major rowing song in 6/8, every stroke on the drum. */
+export const raftTheme = arrange({
   name: 'Raft Rally',
-  bpm: 128,
-  stepsPerBeat: 4,
-  tracks: [
-    {
-      instrument: 'reed',
-      volume: 0.2,
-      pattern: [
-        'D5 . . . A4 . . . D5 . E5 . F#5 . . .',
-        'G5 . . . F#5 . E5 . D5 . . . A4 . . .',
-        'B4 . . . D5 . . . G5 . F#5 . E5 . . .',
-        'F#5 . E5 . D5 . C#5 . D5 - - - . . . .',
-      ].join(' '),
+  bpm: 96,
+  key: 'D major',
+  style: styles.shanty,
+  intro: 'D A',
+  form: 'ABAB',
+  sections: {
+    A: {
+      chords: 'D A D G D A G,A D',
+      melody: [
+        'D5 - - F#5 - A5',
+        'E5 - - C#5 - A4',
+        'F#5 - - A5 - D6',
+        'B5 - - G5 - -',
+        'A5 - - F#5 - D5',
+        'E5 - - A5 - C#6',
+        'B5 - G5 A5 - E5',
+        'D5 - - - - .',
+      ].join(' | '),
     },
-    {
-      instrument: 'bass',
-      volume: 0.45,
-      pattern: [
-        'D2 . . . D2 . . . A1 . . . A1 . . .',
-        'G1 . . . G1 . . . D2 . . . D2 . . .',
-        'G1 . . . G1 . . . E2 . . . E2 . . .',
-        'A1 . . . A1 . . . D2 . . . D2 . . .',
-      ].join(' '),
+    B: {
+      chords: 'G D Em A G D A D',
+      melody: [
+        'G5 - B5 D6 - B5',
+        'A5 - F#5 D5 - F#5',
+        'G5 - E5 B4 - E5',
+        'C#5 - - E5 - -',
+        'D6 - B5 G5 - B5',
+        'A5 - F#5 D5 - A5',
+        'C#6 - A5 E5 - C#5',
+        'D5 - - - - .',
+      ].join(' | '),
     },
-    { instrument: 'pluck', volume: 0.12, pattern: repeat('. . F#4 A4 . . F#4 A4 . . G4 B4 . . F#4 A4', 4) },
-    { instrument: 'kick', volume: 0.65, pattern: repeat('x . . . . . . . x . . . . . . .', 4) },
-    { instrument: 'snare', volume: 0.18, pattern: repeat('. . . . . . . . . . . . x . x .', 4) },
-    { instrument: 'hat', volume: 0.06, pattern: repeat('. . x . . . x . . . x . . . x .', 4) },
-  ],
-};
+  },
+});

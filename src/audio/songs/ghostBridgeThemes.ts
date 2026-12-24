@@ -1,66 +1,80 @@
-import type { Song } from '../sequencer';
+import { arrange } from '../compose/arrange';
+import { styles } from '../compose/styles';
 
 /** Themes for Ghost Hunt and Bridge Burn. */
 
-const repeat = (bar: string, n: number) => Array(n).fill(bar).join(' ');
-
-/** Ghost Hunt: creepy tiptoe waltz in D minor, music box over a low pad. */
-export const ghostTheme: Song = {
+/** Ghost Hunt: a creeping E minor music-box waltz. */
+export const ghostTheme = arrange({
   name: 'Ghost Hunt',
   bpm: 132,
-  stepsPerBeat: 2,
-  tracks: [
-    {
-      instrument: 'bell',
-      volume: 0.22,
-      pattern: [
-        'D5 . F5 A5 . G5', 'F5 . E5 D5 . .', 'C#5 . E5 A5 . G5', 'F5 E5 D5 C#5 . .',
-        'D5 . F5 A5 . D6', 'C6 . A5 Bb5 . G5', 'F5 . A5 E5 . C#5', 'D5 - - . . .',
-      ].join(' '),
+  key: 'E harmonic',
+  style: { ...styles.spookyWaltz, lead: { instrument: 'musicbox', volume: 0.42, reverb: 0.45, delay: 0.15 } },
+  intro: 'Em B7',
+  form: 'ABAB',
+  sections: {
+    A: {
+      chords: 'Em B7 Em Am Em C B7 Em',
+      melody: [
+        'B4 - E5 - G5 -',
+        'F#5 - D#5 - A5 -',
+        'G5 - - - E5 -',
+        'C6 - B5 - A5 -',
+        'B5 - G5 - E5 -',
+        'E5 - G5 - C6 -',
+        'B5 - A5 - F#5 -',
+        'E5 - - - - -',
+      ].join(' | '),
     },
-    { instrument: 'pad', volume: 0.1, pattern: 'D4 - - - - - D4 - - - - - A3 - - - - - A3 - - - - - Bb3 - - - - - G3 - - - - - A3 - - - - - D4 - - - - -' },
-    {
-      instrument: 'pluck',
-      volume: 0.16,
-      pattern: [
-        'D3 . A3 . A3 .', 'D3 . A3 . A3 .', 'A2 . E3 . G3 .', 'A2 . E3 . G3 .',
-        'Bb2 . F3 . F3 .', 'G2 . D3 . Bb3 .', 'A2 . E3 . C#4 .', 'D3 . A3 . D4 .',
-      ].join(' '),
+    B: {
+      chords: 'Am Em Am B7 C Am B7 B7',
+      melody: [
+        'A5 - - - C6 -',
+        'B5 - - - G5 -',
+        'E5 - - - A5 -',
+        'D#5 - - - - -',
+        'G5 - - - C6 -',
+        'E6 - - - C6 -',
+        'B5 - A5 - F#5 -',
+        'D#5 - - - - -',
+      ].join(' | '),
     },
-    { instrument: 'kick', volume: 0.4, pattern: repeat('x . . . . .', 8) },
-    { instrument: 'hat', volume: 0.06, pattern: repeat('. . x . x .', 8) },
-  ],
-};
+  },
+});
 
-/** Bridge Burn: galloping A minor scramble with a sizzling saw lead. */
-export const bridgeTheme: Song = {
+/** Bridge Burn: a galloping A minor scramble, fiddle racing the flames. */
+export const bridgeTheme = arrange({
   name: 'Bridge Burn',
   bpm: 170,
-  stepsPerBeat: 4,
-  tracks: [
-    {
-      instrument: 'saw',
-      volume: 0.1,
-      pattern: [
-        'A4 . A4 . C5 . E5 . D5 . C5 . B4 . G4 .',
-        'A4 . A4 . C5 . E5 . G5 . F5 . E5 . . .',
-        'F5 . E5 . D5 . F5 . E5 . D5 . C5 . E5 .',
-        'D5 . C5 . B4 . G#4 . A4 - - - . . . .',
-      ].join(' '),
+  key: 'A harmonic',
+  style: { ...styles.chase, lead: { instrument: 'fiddle', volume: 0.4, reverb: 0.2 } },
+  intro: 'Am E',
+  form: 'ABAB',
+  sections: {
+    A: {
+      chords: 'Am G F E Am G F,G Am',
+      melody: [
+        'A5 - E5 - A5 - C6 -',
+        'B5 - G5 - D5 - G5 -',
+        'A5 - F5 - C5 - F5 -',
+        'G#5 - - - E5 - - -',
+        'A5 - C6 - E6 - C6 -',
+        'D6 - B5 - G5 - B5 -',
+        'C6 - A5 - B5 - D6 -',
+        'A5 - - - . . . .',
+      ].join(' | '),
     },
-    { instrument: 'square', volume: 0.06, pattern: repeat('. . E5 . . . E5 . . . E5 . . . E5 .', 2) + ' ' + repeat('. . D5 . . . D5 . . . C5 . . . C5 .', 1) + ' ' + repeat('. . B4 . . . B4 . . . C5 . . . C5 .', 1) },
-    {
-      instrument: 'bass',
-      volume: 0.45,
-      pattern: [
-        'A1 . A2 . A1 . A2 . G1 . G2 . G1 . G2 .',
-        'F1 . F2 . F1 . F2 . C2 . C3 . C2 . C3 .',
-        'D2 . D3 . D2 . D3 . A1 . A2 . A1 . A2 .',
-        'E2 . E3 . E2 . E3 . A1 . A2 . E2 . E3 .',
-      ].join(' '),
+    B: {
+      chords: 'Dm Am E Am Dm Am F E',
+      melody: [
+        'F5 - A5 - D6 - A5 -',
+        'E5 - A5 - C6 - A5 -',
+        'G#5 - B5 - E6 - B5 -',
+        'A5 - - - - - . .',
+        'D6 - - - A5 - F5 -',
+        'C6 - - - A5 - E5 -',
+        'F5 - A5 - C6 - F6 -',
+        'E6 - - - B5 - G#5 -',
+      ].join(' | '),
     },
-    { instrument: 'kick', volume: 0.7, pattern: repeat('x . . . x . . . x . . . x . x .', 4) },
-    { instrument: 'snare', volume: 0.25, pattern: repeat('. . . . x . . . . . . . x . . .', 3) + ' ' + '. . . . x . . . x . x . x x x x' },
-    { instrument: 'hat', volume: 0.1, pattern: repeat('x x x x x x x x x x x x x x x x', 4) },
-  ],
-};
+  },
+});
