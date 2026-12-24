@@ -318,8 +318,10 @@ export function octopus(): Octopus {
       head.scale.set(1 - Math.sin(t * 1.5) * 0.015, 1 + Math.sin(t * 1.5) * 0.025, 1 - Math.sin(t * 1.5) * 0.015);
       arms.forEach((arm, i) => {
         const ph = i * 1.9;
-        if (i === 0) arm.pose(1.9, (s) => 0.95 - s * 0.7 + Math.sin(t * 3.6 - s * 2.2) * 0.45 * s - s * s * 1.1, (s) => Math.sin(t * 3.6 - s * 2) * 0.12 * s);
-        else arm.pose(1.75, (s) => 1.15 + 0.95 * Math.sin(s * 3.1) - smooth(0.45, 1, s) * (2.6 + Math.sin(t * 0.9 + ph) * 0.7), (s) => Math.sin(t * 0.8 + ph + s * 3) * 0.22 * s + Math.sin(ph) * 0.3 * s * s);
+        // The three front arms stay low, clear of the face; a side arm waves.
+        const curl = i < 3 ? 1.1 : 2.6;
+        if (i === 7) arm.pose(1.9, (s) => 0.95 - s * 0.7 + Math.sin(t * 3.6 - s * 2.2) * 0.45 * s - s * s * 1.1, (s) => Math.sin(t * 3.6 - s * 2) * 0.12 * s);
+        else arm.pose(1.75, (s) => 1.15 + 0.95 * Math.sin(s * 3.1) - smooth(0.45, 1, s) * (curl + Math.sin(t * 0.9 + ph) * 0.7), (s) => Math.sin(t * 0.8 + ph + s * 3) * 0.22 * s + Math.sin(ph) * 0.3 * s * s);
       });
     },
   };
