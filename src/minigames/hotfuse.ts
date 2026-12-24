@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import { hotFuseTheme } from '../audio/songs/beamFuseThemes';
-import { Palette } from '../render/palette';
-import { toonMesh } from '../render/toon';
-import { arenaBasics } from './arena';
 import { face, fall, knockOut, moveAnim, ring, separate, stick } from './common';
+import { buildRaft, festivalBomb, LAKE_Y, type Raft } from './sets/raft';
+import { Sparks } from './sets/stagecraft';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const RADIUS = 7;
@@ -35,46 +34,21 @@ class HotFuse extends Minigame {
   private bomb = new THREE.Group();
   private bombBody!: THREE.Mesh;
   private spark!: THREE.Mesh;
+  private glow = new THREE.PointLight(0xffa040, 0, 7, 1.6);
+  private raft!: Raft;
+  private sparks = new Sparks(420);
   /** Where the bomb flies from on a pass, and how far along it is (1 = landed). */
   private hopFrom = new THREE.Vector3();
   private hop = 1;
 
   protected setup(): void {
-    arenaBasics(this.scene, [0xffb48a, 0xfff0c8], 0xe89a6a, -10);
-    const floor = toonMesh(new THREE.CylinderGeometry(RADIUS, RADIUS, 0.6, 40), Palette.sand, { outline: 0.08 });
-    floor.position.y = -0.3;
-    this.scene.add(floor);
-    // Checker tiles and a low wall of crates around the edge.
-    for (let i = 0; i < 8; i++) {
-      const wedge = new THREE.Mesh(
-        new THREE.RingGeometry(1.5, RADIUS - 0.4, 8, 1, (i / 8) * Math.PI * 2, Math.PI / 8),
-        new THREE.MeshBasicMaterial({ color: 0xf0d69c }),
-      );
-      wedge.rotation.x = -Math.PI / 2;
-      wedge.position.y = 0.01;
-      this.scene.add(wedge);
-    }
-    const hub = new THREE.Mesh(new THREE.CircleGeometry(1.2, 24), new THREE.MeshBasicMaterial({ color: Palette.coral }));
-    hub.rotation.x = -Math.PI / 2;
-    hub.position.y = 0.02;
-    this.scene.add(hub);
-    for (let i = 0; i < 22; i++) {
-      const a = (i / 22) * Math.PI * 2;
-      const crate = toonMesh(new THREE.BoxGeometry(0.9, 0.7, 0.6), i % 2 ? 0xc98a5a : 0xb0744a, { outline: 0.03 });
-      crate.position.set(Math.cos(a) * (RADIUS + 0.1), 0.35, Math.sin(a) * (RADIUS + 0.1));
-      crate.rotation.y = -a + Math.PI / 2;
-      this.scene.add(crate);
-    }
-
-    this.bombBody = toonMesh(new THREE.SphereGeometry(0.42, 20, 14), 0x3a3550, { outline: 0.03 });
-    const cap = toonMesh(new THREE.CylinderGeometry(0.14, 0.16, 0.16, 12), 0x9a94b8, { outline: 0.02 });
-    cap.position.y = 0.44;
-    const wick = toonMesh(new THREE.CylinderGeometry(0.03, 0.03, 0.28, 6), 0xe8d0a0, { outline: false });
-    wick.position.set(0.05, 0.62, 0);
-    wick.rotation.z = -0.3;
-    this.spark = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), new THREE.MeshBasicMaterial({ color: Palette.yellow }));
-    this.spark.position.set(0.1, 0.78, 0);
-    this.bomb.add(this.bombBody, cap, wick, this.spark);
+    this.raft = buildRaft(this.scene, RADIUS);
+    this.bombBody = festivalBomb();
+    this.spark = new THREE.Mesh(new THREE.IcosahedronGeometry(0.1, 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffd27a).multiplyScalar(4) }));
+    this.spark.position.set(0.1, 0.82, 0);
+    this.glow.position.set(0.2, 1.9, 0.4);
+    this.bomb.add(this.bombBody, this.spark, this.glow);
+    this.scene.add(this.sparks);
     this.bomb.visible = false;
     this.scene.add(this.bomb);
 
@@ -233,13 +207,25 @@ class HotFuse extends Minigame {
     knockOut(p, out.normalize().multiplyScalar(7).setY(8));
     p.character.setExpression('surprised');
     this.game.audio.play('boom');
+    const at = p.character.position.clone().setY(1.6);
+    this.sparks.burst(at, { count: 220, colors: [0xff4a38, 0xffb01e, 0x3f98ff, 0xffe9b0], speed: 13, up: 3, life: 1.3, size: 0.085, gravity: 6, drag: 2.4, glow: 2.6 });
+    this.sparks.burst(at, { count: 50, colors: [0x5a4a6a, 0x8a7a94], speed: 3.5, up: 2, life: 1.2, size: 0.34, gravity: -1, drag: 2.5 });
     for (const o of this.alive) o.character.setExpression('happy');
     this.relight = 1.4;
   }
 
   animate(dt: number): void {
     super.animate(dt);
-    for (const p of this.players) if (!p.alive) fall(p, dt, -20);
+    this.raft.tick(this.t);
+    this.sparks.tick(dt);
+    for (const p of this.players) {
+      if (p.alive) continue;
+      const was = p.character.position.y;
+      fall(p, dt, -20);
+      if (was > LAKE_Y && p.character.position.y <= LAKE_Y) {
+        this.sparks.burst(p.character.position.clone().setY(LAKE_Y), { count: 60, colors: [0xffffff, 0x9fd0ff, 0x4f8fe0], speed: 3.4, up: 6, life: 1, size: 0.15, gravity: 15 });
+      }
+    }
     if (!this.holder) return;
     const head = this.holder.character.position.clone().setY(BOMB_Y);
     this.hop = Math.min(1, this.hop + dt * 7);
@@ -249,7 +235,9 @@ class HotFuse extends Minigame {
     // Swells and flashes red faster as it gets close.
     const pulse = Math.sin(this.t * (6 + (1 - left) * 30));
     this.bomb.scale.setScalar(1 + Math.max(0, pulse) * (0.05 + (1 - left) * 0.15));
-    (this.bombBody.material as THREE.MeshStandardMaterial).color.setHex(left < 0.35 && pulse > 0 ? Palette.coral : 0x3a3550);
+    (this.bombBody.material as THREE.MeshStandardMaterial).emissive.setHex(left < 0.35 && pulse > 0 ? 0xe0301c : 0x000000);
+    this.glow.intensity = 5 + Math.sin(this.t * 43) * 1.5 + (1 - left) * 5;
+    this.sparks.burst(this.spark.getWorldPosition(new THREE.Vector3()), { count: 2, colors: [0xffd27a, 0xff8a3a, 0xffffff], speed: 2.2, up: 1.2, life: 0.4, size: 0.045, gravity: 6, glow: 3 });
     this.spark.scale.setScalar(0.8 + Math.abs(Math.sin(this.t * 40)) * 0.6);
   }
 
