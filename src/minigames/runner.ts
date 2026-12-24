@@ -1,9 +1,9 @@
-import * as THREE from 'three';
 import { chaseTheme, tenseTheme } from '../audio/songs/minigame';
 import { Character } from '../characters/character';
 import type { Game } from '../core/game';
 import { Tasks } from '../core/tasks';
 import { css } from '../render/palette';
+import { releaseScene } from '../render/release';
 import { MinigamePreview } from './preview';
 import type { Minigame, MinigameDef, MinigameMode, MinigamePlayer, MinigameResult } from './types';
 
@@ -175,12 +175,7 @@ export class MinigameRunner {
     this.clock = null;
     this.mg = real;
     game.renderer.setView(real.scene, real.camera);
-    mg.scene.traverse((o) => {
-      if (o instanceof THREE.Mesh) {
-        o.geometry.dispose();
-        for (const m of [o.material].flat()) m.dispose();
-      }
-    });
+    releaseScene(game.renderer.three, mg.scene);
   }
 }
 
