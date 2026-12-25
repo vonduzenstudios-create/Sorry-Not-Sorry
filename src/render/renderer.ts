@@ -88,6 +88,22 @@ export class Renderer {
     this.settle = 90;
   }
 
+  /**
+   * Gets a scene ready to draw without stalling: bakes its sky light and
+   * compiles its shaders in the background (where the browser can), for the
+   * target the real frame draws into. Call it before `setView`.
+   */
+  async prepare(scene: THREE.Scene, camera: THREE.Camera): Promise<void> {
+    this.env.apply(scene);
+    const t = this.three;
+    const before = t.getRenderTarget();
+    t.setRenderTarget(this.post ? this.post.target : null);
+    // Compiling starts right here; the promise resolves once every program links.
+    const done = t.compileAsync(scene, camera);
+    t.setRenderTarget(before);
+    await done;
+  }
+
   resize(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;

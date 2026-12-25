@@ -1,13 +1,14 @@
 import type { AudioEngine } from './engine';
 import { noteToFreq, playVoice, type Instrument } from './synth';
 
-export type SfxName = 'select' | 'confirm' | 'back' | 'coin' | 'jump' | 'star' | 'dice' | 'boom' | 'join' | 'pop' | 'whistle';
+export type SfxName = 'select' | 'confirm' | 'back' | 'coin' | 'jump' | 'star' | 'dice' | 'boom' | 'join' | 'pop' | 'whistle' | 'tick';
 
 type Step = [instrument: Instrument, note: string, offset: number, duration: number, volume: number];
 
 /** Each SFX is a tiny score of synth hits relative to "now". */
 const RECIPES: Record<Exclude<SfxName, 'jump' | 'boom' | 'dice' | 'pop' | 'whistle'>, Step[]> = {
   select: [['square', 'A5', 0, 0.05, 0.25]],
+  tick: [['pulse', 'E6', 0, 0.025, 0.14]],
   confirm: [
     ['square', 'C6', 0, 0.06, 0.3],
     ['square', 'G6', 0.06, 0.1, 0.3],
