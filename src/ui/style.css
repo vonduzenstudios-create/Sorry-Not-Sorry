@@ -855,6 +855,20 @@ body {
   color: var(--ink);
 }
 
+.status-chip {
+  display: inline-block;
+  min-width: 18px;
+  margin-left: -6px;
+  padding: 0 3px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 15px;
+  text-align: center;
+  color: var(--ink);
+}
+
 .turn-counter.last-five {
   background: var(--coral);
   color: #fff;

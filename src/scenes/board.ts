@@ -2,6 +2,29 @@ import * as THREE from 'three';
 import { distance } from '../board/graph';
 import { makeGrudge } from '../board/grudge';
 import {
+  animateStatus,
+  makeAnvil,
+  makeBeam,
+  makeBee,
+  makeBomb,
+  makeHeart,
+  makeHive,
+  makeHook,
+  makeLantern,
+  makeMine,
+  makeNet,
+  makePie,
+  makePrism,
+  makeRope,
+  makeSplat,
+  makeSpores,
+  makeStatusView,
+  makeTonic,
+  type StatusView,
+} from '../board/arsenal';
+import {
+  behind,
+  freshStatus,
   KO_DROP,
   makeBoulder,
   makeCork,
@@ -13,8 +36,10 @@ import {
   neighbors,
   pathAhead,
   SCATTER_RANGE,
+  trapDamage,
   within,
   type CoinPile,
+  type Status,
   type Trap,
 } from '../board/combat';
 import { Hud, rank } from '../board/hud';
@@ -38,9 +63,12 @@ import type { MinigameDef, MinigameKind, MinigameMode, MinigamePlayer, MinigameR
 import { addLights, skyDome } from '../render/environment';
 import { css, Palette, PlayerColors } from '../render/palette';
 import { makeCoin, makeStar } from '../render/props';
+import { glowSprite } from '../board/decor';
 import { EndingScene, type FinalPlayer } from './ending';
 
 const STAR_COST = 20;
+/** Combat item props are modelled life size; this makes them read from the board camera. */
+const PROP_SCALE = 1.6;
 const START_COINS = 10;
 const CAMERA_OFFSET = new THREE.Vector3(0, 16, 14);
 const SUN_OFFSET = new THREE.Vector3(8, 14, 6);
@@ -55,6 +83,8 @@ export interface BoardPlayer {
   item: ItemId | null;
   /** Board health; 0 means knocked out (drop coins, respawn at the start). */
   hp: number;
+  /** Shields, poison and the like from combat items. */
+  status: Status;
   /** Stats for end-of-game bonus stars and the results card. */
   stats: PlayerStats;
 }
@@ -66,7 +96,7 @@ interface BoardSnapshot {
   roundColors: ('blue' | 'red')[];
   lastMinigame: string;
   lastFive: boolean;
-  players: { spaceId: number; coins: number; stars: number; item: ItemId | null; hp: number; stats: PlayerStats }[];
+  players: { spaceId: number; coins: number; stars: number; item: ItemId | null; hp: number; status: Status; stats: PlayerStats }[];
   piles: CoinPile[];
   traps: Trap[];
   /** Whatever the board's own rules need to pick up where they left off. */
@@ -126,6 +156,10 @@ export class BoardScene implements Scene {
   /** Snap Traps waiting on spaces. */
   private traps: Trap[] = [];
   private trapViews: THREE.Group[] = [];
+  /** Bubble, mirror tiles, spores and so on that hang around each player. */
+  private statusViews: StatusView[] = [];
+  /** Health the last `hurt` actually took, after shields and mirrors. */
+  private lastDealt = 0;
   /** The board's own mechanics, if it has any. */
   private rules: BoardRules | null = null;
   /** Where every space was last time anyone looked, to carry things along when rules move one. */
@@ -168,8 +202,14 @@ export class BoardScene implements Scene {
         stars: 0,
         item: null,
         hp: MAX_HP,
+        status: freshStatus(),
         stats: { minigameCoins: 0, minigamesWon: 0, maxCoins: START_COINS, happenings: 0, itemsUsed: 0 },
       });
+    }
+    for (const _ of this.players) {
+      const v = makeStatusView();
+      this.scene.add(v.root);
+      this.statusViews.push(v);
     }
     this.spreadPlayers(true);
     this.spaceAt = this.spaces.map((s) => s.pos.clone());
@@ -236,10 +276,19 @@ export class BoardScene implements Scene {
     this.focus(p.character.position);
     await this.say(`${p.character.def.name}'s turn!`, undefined, 1.0);
     await this.rules?.turnStart?.(p);
+    if (!(await this.statusPhase(p))) {
+      p.character.pose = 'idle';
+      p.character.setExpression('neutral');
+      return;
+    }
 
     const dice = await this.itemPhase(p);
     let roll = 0;
     for (let i = 0; i < dice; i++) roll += await this.rollDice(p, dice > 1 ? `Die ${i + 1} of ${dice}` : undefined);
+    if (p.status.dizzy) {
+      p.status.dizzy = false;
+      this.refreshHud();
+    }
     if (dice > 1) await this.say(`${roll} spaces in total!`, undefined, 1.0);
     let steps = roll;
     const counter = this.hud.label('steps-label', String(steps), () =>
@@ -289,7 +338,7 @@ export class BoardScene implements Scene {
     this.dice.visible = true;
     this.dice.rolling = true;
     await this.tasks.tween(0.25, (k) => this.dice.scale.setScalar(Math.max(0.01, k)), easeOutBack);
-    const prompt = p.seat.controller ? 'Press A to hit the dice block!' : `${ch.def.name} is rolling...`;
+    const prompt = (p.seat.controller ? 'Press A to hit the dice block!' : `${ch.def.name} is rolling...`) + (p.status.dizzy ? ' (Dizzy: 1 to 5 only!)' : '');
     this.hud.say(which ? `${which}: ${prompt}` : prompt);
     await this.waitPress(p.seat.controller, 0.7 + this.game.rng.next() * 0.6);
     this.hud.hideDialog();
@@ -300,7 +349,8 @@ export class BoardScene implements Scene {
     this.game.audio.play('jump');
     await this.tasks.tween(0.18, (k) => (ch.position.y = base + k * 1.1), easeOut);
     this.dice.rolling = false;
-    const value = this.game.rng.int(1, 10);
+    // Cream Pie in the eyes: the block only shows 1 to 5.
+    const value = this.game.rng.int(1, p.status.dizzy ? 5 : 10);
     this.dice.show(value);
     this.game.audio.play('dice');
     await this.tasks.tween(0.18, (k) => (ch.position.y = base + (1 - k) * 1.1), linear);
@@ -598,9 +648,7 @@ export class BoardScene implements Scene {
     const name = p.character.def.name;
     const rivals = this.players.filter((o) => o !== p);
     // Items that need a target are only offered when one exists.
-    if (p.item === 'chest' && !rivals.some((o) => o.item)) return 1;
-    if (it.attack && p.item !== 'trap' && !this.attackTargets(p, p.item).length) return 1;
-    if (p.item === 'trap' && this.traps.some((t) => t.spaceId === p.spaceId)) return 1;
+    if (!this.usable(p, p.item)) return 1;
 
     let use: boolean;
     if (p.seat.controller) {
@@ -651,9 +699,93 @@ export class BoardScene implements Scene {
       case 'boulder':
         await this.bowlingBoulder(p);
         break;
+      case 'bomb':
+        await this.fizzBomb(p);
+        break;
+      case 'anvil':
+        await this.skyAnvil(p);
+        break;
+      case 'prism':
+        await this.sunbeamPrism(p);
+        break;
+      case 'mines':
+        await this.jellyMines(p);
+        break;
+      case 'leech':
+        await this.leechLantern(p);
+        break;
+      case 'pie':
+        await this.creamPie(p);
+        break;
+      case 'spores':
+        await this.gloomSpores(p);
+        break;
+      case 'hook':
+        await this.grappleHook(p);
+        break;
+      case 'net':
+        await this.snareNet(p);
+        break;
+      case 'hive':
+        await this.hornetHive(p);
+        break;
+      case 'tonic':
+        await this.berryTonic(p);
+        break;
+      case 'bubble':
+        await this.bubbleShield(p);
+        break;
+      case 'mirror':
+        await this.mirrorShell(p);
+        break;
     }
     this.focus(p.character.position);
     return 1;
+  }
+
+  /** Whether the item would do anything right now. */
+  private usable(p: BoardPlayer, id: ItemId): boolean {
+    switch (id) {
+      case 'chest':
+        return this.players.some((o) => o !== p && o.item);
+      case 'trap':
+        return !this.traps.some((t) => t.spaceId === p.spaceId);
+      case 'mines':
+        return this.mineSpots(p).length > 0;
+      case 'tonic':
+        return p.hp < MAX_HP;
+      case 'bubble':
+        return !p.status.shield;
+      case 'mirror':
+        return !p.status.mirror;
+      default:
+        return ITEMS[id].attack ? this.attackTargets(p, id).length > 0 : true;
+    }
+  }
+
+  /** Poison ticks and nets hold. Returns false if the player loses this turn's move. */
+  private async statusPhase(p: BoardPlayer): Promise<boolean> {
+    const name = p.character.def.name;
+    if (p.status.poison > 0) {
+      p.status.poison--;
+      this.refreshHud();
+      p.character.setExpression('sad');
+      await this.say(`The Gloom Spores sting! ${name} feels queasy${p.status.poison ? ` (${p.status.poison} more turn${p.status.poison === 1 ? '' : 's'})` : ' one last time'}.`, undefined, 1.4);
+      // Poison works from inside: shields don't stop it.
+      if (await this.hurt(p, 1, undefined, true)) return true;
+    }
+    if (p.status.stun) {
+      this.focus(p.character.position);
+      p.character.pose = 'sulk';
+      p.character.setExpression('sad');
+      await this.say(`${name} is tangled in a Snare Net and can't move this turn!`, undefined, 1.6);
+      this.game.audio.play('back');
+      p.status.stun = false;
+      this.refreshHud();
+      await this.tasks.sleep(0.3);
+      return false;
+    }
+    return true;
   }
 
   private cpuWantsItem(p: BoardPlayer): boolean {
@@ -671,14 +803,14 @@ export class BoardScene implements Scene {
       case 'lamp':
         return p.coins >= STAR_COST;
       case 'trap':
+      case 'mines':
+      case 'bubble':
+      case 'mirror':
         return true;
-      case 'cork':
-      case 'storm':
-      case 'quake':
-      case 'boulder':
-        return this.attackTargets(p, p.item).length > 0;
+      case 'tonic':
+        return p.hp <= MAX_HP - 4;
       default:
-        return false;
+        return !!p.item && !!ITEMS[p.item].attack && this.attackTargets(p, p.item).length > 0;
     }
   }
 
@@ -863,10 +995,37 @@ export class BoardScene implements Scene {
         return rivals.filter((o) => path.includes(o.spaceId));
       }
       case 'storm':
+      case 'hive':
         return rivals;
+      case 'spores':
+        return rivals.filter((o) => o.status.poison === 0);
+      case 'bomb':
+        return this.inRange(p, rivals, 6);
+      case 'leech':
+        return this.inRange(p, rivals, 4);
+      case 'pie':
+        return this.inRange(p, rivals, 3);
+      case 'net':
+        return this.inRange(p, rivals, 5).filter((o) => !o.status.stun);
+      case 'hook':
+        return this.inRange(p, rivals, 7).filter((o) => o.spaceId !== p.spaceId);
+      case 'prism': {
+        const back = behind(this.spaces, p.spaceId, 8);
+        return rivals.filter((o) => back.has(o.spaceId));
+      }
+      case 'anvil': {
+        const ranks = rank(this.players);
+        const best = Math.min(...rivals.map((o) => ranks[this.players.indexOf(o)]));
+        return rivals.filter((o) => ranks[this.players.indexOf(o)] === best);
+      }
       default:
         return [];
     }
+  }
+
+  private inRange(p: BoardPlayer, list: BoardPlayer[], range: number): BoardPlayer[] {
+    const near = within(this.adj, p.spaceId, range);
+    return list.filter((o) => near.has(o.spaceId));
   }
 
   /** Humans choose; CPUs go for whoever is closest to a knockout, then the richest. */
@@ -901,7 +1060,7 @@ export class BoardScene implements Scene {
       linear,
     );
     this.scene.remove(cork);
-    await this.hurt(foe, 4);
+    await this.hurt(foe, 4, p);
   }
 
   /** Storm Jar: a thundercloud finds any rival on the board. */
@@ -923,7 +1082,7 @@ export class BoardScene implements Scene {
       await this.tasks.sleep(0.08);
     }
     storm.bolt.visible = true;
-    const hit = this.hurt(foe, 3);
+    const hit = this.hurt(foe, 3, p);
     await this.tasks.sleep(0.3);
     storm.bolt.visible = false;
     void this.tasks.tween(0.4, (k) => storm.scale.setScalar(Math.max(0.01, 1 - k))).then(() => this.scene.remove(storm));
@@ -971,7 +1130,7 @@ export class BoardScene implements Scene {
     this.scene.remove(ring);
     for (const v of victims) {
       this.focus(v.character.position);
-      await this.hurt(v, 3);
+      await this.hurt(v, 3, p);
     }
     this.zoomTarget = 1;
   }
@@ -1006,16 +1165,540 @@ export class BoardScene implements Scene {
       for (const o of this.players) {
         if (o === p || hit.has(o) || o.spaceId !== id) continue;
         hit.add(o);
-        await this.hurt(o, 4);
+        await this.hurt(o, 4, p);
       }
     }
     await this.tasks.tween(0.3, (k) => rock.scale.setScalar(Math.max(0.01, 1 - k)));
     this.scene.remove(rock);
   }
 
-  /** Deals board damage. Resolves true if it knocked the player out. */
-  private async hurt(v: BoardPlayer, dmg: number): Promise<boolean> {
+  /** Where Jelly Mines can go: free spaces up to 4 steps away, nearest first. */
+  private mineSpots(p: BoardPlayer): number[] {
+    const near = within(this.adj, p.spaceId, 4);
+    return [...near.entries()]
+      .filter(([id, d]) => d > 0 && id !== this.board.startId && !this.traps.some((t) => t.spaceId === id))
+      .map(([id]) => id);
+  }
+
+  /** Throws `obj` from `a` to `b` on an arc. */
+  private async lob(obj: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3, seconds: number, height: number, spin = 0): Promise<void> {
+    if (obj.scale.x === 1) obj.scale.setScalar(PROP_SCALE);
+    this.scene.add(obj);
+    await this.tasks.tween(
+      seconds,
+      (k) => {
+        obj.position.lerpVectors(a, b, k);
+        obj.position.y += Math.sin(k * Math.PI) * height;
+        obj.rotation.x = k * spin;
+        this.focus(obj.position);
+      },
+      linear,
+    );
+  }
+
+  private face(p: BoardPlayer, at: THREE.Vector3): void {
+    const ch = p.character;
+    ch.rotation.y = Math.atan2(at.x - ch.position.x, at.z - ch.position.z);
+  }
+
+  /** Puts a prop over the user's head with a pop. */
+  private async raise(p: BoardPlayer, obj: THREE.Object3D, lift = 2.6): Promise<void> {
+    obj.position.copy(p.character.position).add(new THREE.Vector3(0, lift, 0));
+    obj.scale.setScalar(0.01);
+    this.scene.add(obj);
+    this.focus(p.character.position);
+    p.character.pose = 'cheer';
+    this.game.audio.play('pop');
+    await this.tasks.tween(0.35, (k) => obj.scale.setScalar(Math.max(0.01, k * PROP_SCALE)), easeOutBack);
+  }
+
+  private async lower(obj: THREE.Object3D): Promise<void> {
+    const from = obj.scale.x;
+    await this.tasks.tween(0.25, (k) => obj.scale.setScalar(Math.max(0.01, (1 - k) * from)));
+    this.scene.remove(obj);
+  }
+
+  /** Gives health back, up to the cap. */
+  private async heal(p: BoardPlayer, amount: number): Promise<void> {
+    const gain = Math.min(amount, MAX_HP - p.hp);
+    if (gain <= 0) return;
+    p.hp += gain;
+    this.refreshHud();
+    const ch = p.character;
+    this.hud.popup(`+${gain} ♥`, ch.position.clone().add(new THREE.Vector3(0, 2.4, 0)), true);
+    this.game.audio.play('star');
+    ch.setExpression('happy');
+    const heart = makeHeart();
+    const base = ch.position.clone().add(new THREE.Vector3(0, 1.4, 0));
+    this.scene.add(heart);
+    await this.tasks.tween(
+      0.8,
+      (k) => {
+        heart.position.copy(base).setY(base.y + k * 1.6);
+        heart.rotation.y = k * Math.PI * 2;
+        heart.scale.setScalar(Math.sin(Math.min(1, k * 1.4) * Math.PI) * 0.9 + 0.1);
+      },
+      linear,
+    );
+    this.scene.remove(heart);
+    ch.setExpression('neutral');
+  }
+
+  /** Fizz Bomb: lobbed at one rival, the blast catches everyone next to them too. */
+  private async fizzBomb(p: BoardPlayer): Promise<void> {
+    const foe = await this.pickTarget(p, this.attackTargets(p, 'bomb'), 'Where will you lob the bomb?');
+    const blast = within(this.adj, foe.spaceId, 1);
+    const victims = this.players.filter((o) => o !== p && blast.has(o.spaceId));
+    this.face(p, foe.character.position);
+    const bomb = makeBomb();
+    const from = p.character.position.clone().add(new THREE.Vector3(0, 1.8, 0));
+    const to = this.topOf(foe.spaceId, 0.4);
+    this.game.audio.play('jump');
+    p.character.pose = 'cheer';
+    const fizz = this.tasks.tween(1.3, (k) => bomb.spark.scale.setScalar(0.4 + Math.abs(Math.sin(k * 40)) * 0.4), linear);
+    await this.lob(bomb, from, to, 0.9, 3 + from.distanceTo(to) * 0.2, Math.PI * 3);
+    p.character.pose = 'idle';
+    for (const v of victims) v.character.setExpression('surprised');
+    await fizz;
+    this.scene.remove(bomb);
+    this.game.audio.play('boom');
+    const ring = makeShockwave();
+    (ring.material as THREE.MeshBasicMaterial).color.setHex(0xff8f6b);
+    ring.position.copy(to).setY(to.y - 0.3);
+    this.scene.add(ring);
+    const flash = glowFlash(0xffb347);
+    flash.position.copy(to);
+    this.scene.add(flash);
+    await this.tasks.tween(
+      0.5,
+      (k) => {
+        ring.scale.setScalar(0.5 + k * 4);
+        (ring.material as THREE.MeshBasicMaterial).opacity = 0.85 * (1 - k);
+        flash.scale.setScalar(1 + k * 6);
+        flash.material.opacity = 1 - k;
+      },
+      easeOut,
+    );
+    this.scene.remove(ring, flash);
+    for (const v of victims) {
+      this.focus(v.character.position);
+      await this.hurt(v, 3, p);
+    }
+  }
+
+  /** Sky Anvil: falls out of the clouds onto whoever is winning. */
+  private async skyAnvil(p: BoardPlayer): Promise<void> {
+    const foe = await this.pickTarget(p, this.attackTargets(p, 'anvil'), 'Who is getting too far ahead?');
+    const anvil = makeAnvil();
+    const ground = foe.character.position.clone();
+    const top = ground.clone().setY(ground.y + 9);
+    anvil.position.copy(top);
+    this.scene.add(anvil);
+    this.focus(ground);
+    this.zoomTarget = 1.3;
+    await this.say(`Something is whistling down toward ${foe.character.def.name}...`, undefined, 1);
+    this.game.audio.play('whistle');
+    foe.character.setExpression('surprised');
+    foe.character.rotation.y = 0;
+    const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.8, 32), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthWrite: false }));
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.copy(ground).setY(ground.y + 0.04);
+    this.scene.add(shadow);
+    await this.tasks.tween(
+      1.1,
+      (k) => {
+        anvil.position.lerpVectors(top, ground, k * k);
+        anvil.scale.setScalar(1.8);
+        anvil.rotation.y = k * 0.6;
+        (shadow.material as THREE.MeshBasicMaterial).opacity = k * 0.45;
+        shadow.scale.setScalar(0.4 + k * 0.6);
+      },
+      linear,
+    );
+    this.game.audio.play('boom');
+    const ch = foe.character;
+    const squash = this.tasks.tween(0.5, (k) => ch.scale.set(1 + (1 - k) * 0.5, Math.max(0.3, 1 - (1 - k) * 0.7), 1 + (1 - k) * 0.5), easeOut);
+    const hit = this.hurt(foe, 6, p);
+    await squash;
+    ch.scale.setScalar(1);
+    await this.tasks.tween(0.3, (k) => anvil.position.lerpVectors(ground, ground.clone().add(new THREE.Vector3(1.4, 0, 0.6)), k), easeOut);
+    void this.lower(anvil);
+    this.scene.remove(shadow);
+    await hit;
+    this.zoomTarget = 1;
+  }
+
+  /** Sunbeam Prism: one beam for every rival on the paths behind you. */
+  private async sunbeamPrism(p: BoardPlayer): Promise<void> {
+    const victims = this.attackTargets(p, 'prism');
+    const prism = makePrism();
+    await this.raise(p, prism, 3);
+    this.zoomTarget = 1.6;
+    for (const v of victims) {
+      const from = prism.position.clone();
+      const to = v.character.position.clone().add(new THREE.Vector3(0, 1, 0));
+      const beam = makeBeam();
+      beam.position.copy(from);
+      beam.lookAt(to);
+      beam.scale.set(1, 1, 0.01);
+      this.scene.add(beam);
+      this.game.audio.play('star');
+      const len = from.distanceTo(to);
+      await this.tasks.tween(
+        0.35,
+        (k) => {
+          beam.scale.z = Math.max(0.01, len * k);
+          prism.rotation.y += 0.3;
+        },
+        linear,
+      );
+      this.focus(v.character.position);
+      const hit = this.hurt(v, 3, p);
+      await this.tasks.tween(0.4, (k) => ((beam.material as THREE.MeshBasicMaterial).opacity = 0.85 * (1 - k)), linear);
+      this.scene.remove(beam);
+      await hit;
+      this.focus(p.character.position);
+    }
+    p.character.pose = 'idle';
+    await this.lower(prism);
+    this.zoomTarget = 1;
+  }
+
+  /** Jelly Mines: up to three hazards dotted around the spaces near you. */
+  private async jellyMines(p: BoardPlayer): Promise<void> {
+    const spots = this.mineSpots(p);
+    for (let i = spots.length - 1; i > 0; i--) {
+      const j = this.game.rng.int(0, i);
+      [spots[i], spots[j]] = [spots[j], spots[i]];
+    }
+    const owner = this.players.indexOf(p);
+    const from = p.character.position.clone().add(new THREE.Vector3(0, 1.6, 0));
+    this.zoomTarget = 1.5;
+    this.focus(p.character.position);
+    p.character.pose = 'cheer';
+    await Promise.all(
+      spots.slice(0, 3).map(async (id, i) => {
+        await this.tasks.sleep(i * 0.2);
+        const mine = makeMine(PlayerColors[owner % PlayerColors.length]);
+        const to = this.topOf(id).add(new THREE.Vector3(0.6, 0, 0));
+        this.game.audio.play('pop');
+        this.scene.add(mine);
+        await this.tasks.tween(
+          0.7,
+          (k) => {
+            mine.position.lerpVectors(from, to, k);
+            mine.position.y += Math.sin(k * Math.PI) * 2.5;
+            mine.scale.setScalar(0.9);
+          },
+          linear,
+        );
+        this.scene.remove(mine);
+        this.traps.push({ spaceId: id, owner, kind: 'mine' });
+        this.renderTraps();
+      }),
+    );
+    p.character.pose = 'idle';
+    this.zoomTarget = 1;
+    await this.say(`${p.character.def.name} scattered Jelly Mines nearby. Tread carefully!`, undefined, 1.4);
+  }
+
+  /** Leech Lantern: health flows out of a rival and into you. */
+  private async leechLantern(p: BoardPlayer): Promise<void> {
+    const foe = await this.pickTarget(p, this.attackTargets(p, 'leech'), 'Whose health will you drain?');
+    const lantern = makeLantern();
+    await this.raise(p, lantern, 2.8);
+    this.focus(foe.character.position.clone().lerp(p.character.position, 0.5));
+    this.zoomTarget = 1.4;
+    const motes = Array.from({ length: 6 }, () => glowFlash(0x7be0a6));
+    const a = foe.character.position.clone().add(new THREE.Vector3(0, 1.2, 0));
+    const b = lantern.position.clone();
+    for (const m of motes) {
+      m.scale.setScalar(1);
+      this.scene.add(m);
+    }
+    foe.character.setExpression('surprised');
+    this.game.audio.play('whistle');
+    await this.tasks.tween(
+      1.1,
+      (k) => {
+        motes.forEach((m, i) => {
+          const t = Math.min(1, Math.max(0, k * 1.6 - i * 0.12));
+          m.position.lerpVectors(a, b, t);
+          m.position.y += Math.sin(t * Math.PI) * 1.2;
+          m.material.opacity = t > 0 && t < 1 ? 0.9 : 0;
+        });
+      },
+      linear,
+    );
+    for (const m of motes) this.scene.remove(m);
+    await this.hurt(foe, 3, p);
+    const gained = this.lastDealt;
+    p.character.pose = 'idle';
+    void this.lower(lantern);
+    this.focus(p.character.position);
+    if (gained > 0) await this.heal(p, gained);
+    this.zoomTarget = 1;
+  }
+
+  /** Cream Pie: splat! A little damage and a dizzy next roll. */
+  private async creamPie(p: BoardPlayer): Promise<void> {
+    const foe = await this.pickTarget(p, this.attackTargets(p, 'pie'), 'Who gets a pie in the face?');
+    this.face(p, foe.character.position);
+    const pie = makePie();
+    const from = p.character.position.clone().add(new THREE.Vector3(0, 1.6, 0));
+    const to = foe.character.position.clone().add(new THREE.Vector3(0, 1.5, 0));
+    p.character.pose = 'cheer';
+    this.game.audio.play('jump');
+    await this.lob(pie, from, to, 0.7, 1.5, Math.PI * 4);
+    this.scene.remove(pie);
+    p.character.pose = 'idle';
+    this.game.audio.play('pop');
+    const guardHeld = foe.status.shield || foe.status.mirror;
+    let splat: THREE.Object3D | null = null;
+    if (!guardHeld) {
+      splat = makeSplat();
+      splat.position.copy(to).add(new THREE.Vector3(0, 0, 0.4));
+      splat.lookAt(this.camera.position);
+      this.scene.add(splat);
+    }
+    const out = await this.hurt(foe, 2, p);
+    if (!out && this.lastDealt > 0) {
+      foe.status.dizzy = true;
+      this.refreshHud();
+      await this.say(`${foe.character.def.name} can't see straight! Their next roll only goes up to 5.`, undefined, 1.4);
+    }
+    if (splat) this.scene.remove(splat);
+  }
+
+  /** Gloom Spores: a cloud settles on a rival and poisons them for 3 turns. */
+  private async gloomSpores(p: BoardPlayer): Promise<void> {
+    const foe = await this.pickTarget(p, this.attackTargets(p, 'spores'), 'Who will you poison?');
+    const cloud = makeSpores();
+    const top = foe.character.position.clone().add(new THREE.Vector3(0, 6, 0));
+    const low = foe.character.position.clone().add(new THREE.Vector3(0, 2.3, 0));
+    cloud.position.copy(top);
+    this.scene.add(cloud);
+    this.focus(foe.character.position);
+    this.game.audio.play('whistle');
+    await this.tasks.tween(0.9, (k) => {
+      cloud.position.lerpVectors(top, low, k);
+      cloud.rotation.y = k * 2;
+    }, easeOut);
+    const g = await this.guard(foe, p);
+    void this.lower(cloud);
+    const victim = g === 'hit' ? foe : g === 'bounced' ? p : null;
+    if (!victim) return;
+    victim.status.poison = 3;
+    this.refreshHud();
+    victim.character.setExpression('sad');
+    victim.character.pose = 'sulk';
+    this.game.audio.play('back');
+    await this.say(`${victim.character.def.name} is poisoned! 1 damage at the start of each of their next 3 turns.`, undefined, 1.6);
+    victim.character.pose = 'idle';
+  }
+
+  /** Grapple Hook: drag a rival over to you, then bonk. */
+  private async grappleHook(p: BoardPlayer): Promise<void> {
+    const foe = await this.pickTarget(p, this.attackTargets(p, 'hook'), 'Who will you reel in?');
+    this.face(p, foe.character.position);
+    const hook = makeHook();
+    hook.scale.setScalar(PROP_SCALE);
+    const rope = makeRope();
+    const hand = p.character.position.clone().add(new THREE.Vector3(0, 1.4, 0));
+    const target = foe.character.position.clone().add(new THREE.Vector3(0, 1.2, 0));
+    this.scene.add(hook, rope);
+    this.zoomTarget = 1.5;
+    this.game.audio.play('jump');
+    await this.tasks.tween(
+      0.6,
+      (k) => {
+        hook.position.lerpVectors(hand, target, k);
+        hook.position.y += Math.sin(k * Math.PI) * 1.5;
+        hook.rotation.z = k * 6;
+        rope.stretch(hand, hook.position);
+        this.focus(hook.position);
+      },
+      linear,
+    );
+    this.game.audio.play('pop');
+    foe.character.setExpression('surprised');
+    // Reel them in.
+    const fch = foe.character;
+    const start = fch.position.clone();
+    const dest = this.topOf(p.spaceId).add(new THREE.Vector3(0.7, 0, 0.3));
+    fch.pose = 'jump';
+    delete fch.userData.slide;
+    await this.tasks.tween(
+      0.8,
+      (k) => {
+        fch.position.lerpVectors(start, dest, k);
+        fch.position.y += Math.sin(k * Math.PI) * 2.5;
+        hook.position.copy(fch.position).add(new THREE.Vector3(0, 1.2, 0));
+        rope.stretch(hand, hook.position);
+        this.focus(fch.position);
+      },
+      easeOut,
+    );
+    this.scene.remove(hook, rope);
+    fch.land();
+    fch.pose = 'idle';
+    foe.spaceId = p.spaceId;
+    this.spreadPlayers(false);
+    await this.say(`${p.character.def.name} reels in ${foe.character.def.name}!`, undefined, 1);
+    await this.hurt(foe, 2, p);
+    this.zoomTarget = 1;
+  }
+
+  /** Snare Net: a rival loses their next move. */
+  private async snareNet(p: BoardPlayer): Promise<void> {
+    const foe = await this.pickTarget(p, this.attackTargets(p, 'net'), 'Who will you catch?');
+    this.face(p, foe.character.position);
+    const net = makeNet();
+    const from = p.character.position.clone().add(new THREE.Vector3(0, 1.8, 0));
+    const to = foe.character.position.clone();
+    net.scale.setScalar(0.5);
+    p.character.pose = 'cheer';
+    this.game.audio.play('jump');
+    await this.lob(net, from, to, 0.8, 2.5);
+    net.rotation.x = 0;
+    await this.tasks.tween(0.25, (k) => net.scale.setScalar(0.5 + k * 0.5), easeOutBack);
+    this.scene.remove(net);
+    p.character.pose = 'idle';
+    const out = await this.hurt(foe, 1, p);
+    if (!out && this.lastDealt > 0) {
+      foe.status.stun = true;
+      this.refreshHud();
+      foe.character.setExpression('sad');
+      await this.say(`${foe.character.def.name} is caught in the Snare Net and will skip their next move!`, undefined, 1.6);
+    }
+  }
+
+  /** Hornet Hive: a swarm splits up and stings every rival on the board. */
+  private async hornetHive(p: BoardPlayer): Promise<void> {
+    const victims = this.attackTargets(p, 'hive');
+    const hive = makeHive();
+    await this.raise(p, hive, 2.6);
+    this.game.audio.play('whistle');
+    await this.say('Bzzzz! The hornets are angry!', undefined, 0.9);
+    const from = hive.position.clone();
+    const swarm = victims.flatMap((v, vi) =>
+      [0, 1, 2].map((i) => {
+        const bee = makeBee();
+        bee.scale.setScalar(2.2);
+        this.scene.add(bee);
+        return { bee, v, phase: vi * 1.7 + i * 2.1 };
+      }),
+    );
+    this.focus(this.centroid());
+    this.zoomTarget = 2;
+    await this.tasks.tween(
+      1.6,
+      (k) => {
+        for (const { bee, v, phase } of swarm) {
+          const to = v.character.position.clone().add(new THREE.Vector3(0, 1.4, 0));
+          const prev = bee.position.clone();
+          bee.position.lerpVectors(from, to, k);
+          bee.position.y += Math.sin(k * Math.PI) * 3;
+          bee.position.x += Math.sin(k * 14 + phase) * 0.35 * (1 - k * 0.6);
+          bee.position.z += Math.cos(k * 12 + phase) * 0.35 * (1 - k * 0.6);
+          bee.lookAt(bee.position.clone().multiplyScalar(2).sub(prev));
+        }
+      },
+      linear,
+    );
+    for (const { bee } of swarm) this.scene.remove(bee);
+    p.character.pose = 'idle';
+    void this.lower(hive);
+    for (const v of victims) {
+      this.focus(v.character.position);
+      await this.hurt(v, 2, p);
+    }
+    this.zoomTarget = 1;
+  }
+
+  /** Berry Tonic: drink, glow, heal. */
+  private async berryTonic(p: BoardPlayer): Promise<void> {
+    const bottle = makeTonic();
+    await this.raise(p, bottle, 2.4);
+    await this.tasks.tween(0.5, (k) => (bottle.rotation.z = k * 2.2), easeOut);
+    void this.lower(bottle);
+    p.character.pose = 'idle';
+    await this.heal(p, 5);
+  }
+
+  private async bubbleShield(p: BoardPlayer): Promise<void> {
+    const view = this.statusViews[this.players.indexOf(p)];
+    p.status.shield = true;
+    view.bubble.visible = true;
+    this.focus(p.character.position);
+    this.game.audio.play('pop');
+    await this.tasks.tween(0.4, (k) => view.bubble.scale.setScalar(Math.max(0.01, k)), easeOutBack);
+    this.refreshHud();
+    await this.say(`${p.character.def.name} is wrapped in a Bubble Shield. The next hit won't hurt!`, undefined, 1.4);
+  }
+
+  private async mirrorShell(p: BoardPlayer): Promise<void> {
+    const view = this.statusViews[this.players.indexOf(p)];
+    p.status.mirror = true;
+    view.mirror.visible = true;
+    this.focus(p.character.position);
+    this.game.audio.play('star');
+    await this.tasks.tween(0.5, (k) => view.mirror.scale.setScalar(Math.max(0.01, 2.5 - k * 1.5)), easeOut);
+    this.refreshHud();
+    await this.say(`${p.character.def.name}'s Mirror Shell gleams. The next attack aimed at them bounces back!`, undefined, 1.5);
+  }
+
+  /**
+   * A Bubble Shield or Mirror Shell gets the first say on any hit. Resolves
+   * 'hit' if the attack gets through. A mirror only turns attacks that a
+   * rival aimed (`from`); traps and board hazards just pass it by.
+   */
+  private async guard(v: BoardPlayer, from?: BoardPlayer): Promise<'hit' | 'blocked' | 'bounced'> {
     const ch = v.character;
+    const view = this.statusViews[this.players.indexOf(v)];
+    const head = ch.position.clone().add(new THREE.Vector3(0, 2.4, 0));
+    if (v.status.shield) {
+      this.focus(ch.position);
+      this.game.audio.play('pop');
+      await this.tasks.tween(0.3, (k) => view.bubble.scale.setScalar(1 + k * 0.6), easeOut);
+      v.status.shield = false;
+      view.bubble.scale.setScalar(1);
+      this.refreshHud();
+      this.hud.popup('Blocked!', head, true);
+      await this.say(`${ch.def.name}'s Bubble Shield soaks up the hit!`, undefined, 1.2);
+      return 'blocked';
+    }
+    if (v.status.mirror && from && from !== v) {
+      this.focus(ch.position);
+      this.game.audio.play('star');
+      await this.tasks.tween(0.4, (k) => (view.mirror.rotation.y += k * 0.6), linear);
+      v.status.mirror = false;
+      this.refreshHud();
+      this.hud.popup('Reflected!', head, true);
+      await this.say(`The Mirror Shell bounces it straight back at ${from.character.def.name}!`, undefined, 1.3);
+      return 'bounced';
+    }
+    return 'hit';
+  }
+
+  /**
+   * Deals board damage. `from` is the rival who aimed it, for Mirror Shells;
+   * `pierce` skips shields entirely. Resolves true if it knocked `v` out.
+   */
+  private async hurt(v: BoardPlayer, dmg: number, from?: BoardPlayer, pierce = false): Promise<boolean> {
+    if (!pierce) {
+      const g = await this.guard(v, from);
+      if (g !== 'hit') {
+        this.lastDealt = 0;
+        if (g === 'bounced' && from) {
+          await this.hurt(from, dmg);
+          this.lastDealt = 0;
+        }
+        return false;
+      }
+    }
+    const ch = v.character;
+    this.lastDealt = Math.min(v.hp, dmg);
     v.hp = Math.max(0, v.hp - dmg);
     this.refreshHud();
     this.hud.popup(`-${dmg} ♥`, ch.position.clone().add(new THREE.Vector3(0, 2.4, 0)), false);
@@ -1063,6 +1746,7 @@ export class BoardScene implements Scene {
     ch.rotation.z = 0;
     await this.warp(p, this.board.startId);
     p.hp = MAX_HP;
+    p.status = freshStatus();
     this.refreshHud();
     this.hud.popup(`♥ ${MAX_HP}`, ch.position.clone().add(new THREE.Vector3(0, 2.4, 0)), true);
     await this.say(`${name} is back at the start with full health.`, undefined, 1.4);
@@ -1124,15 +1808,22 @@ export class BoardScene implements Scene {
     this.traps = this.traps.filter((t) => t !== trap);
     this.renderTraps();
     counter.style.visibility = 'hidden';
-    const jaws = makeTrap(PlayerColors[trap.owner % PlayerColors.length]);
+    const color = PlayerColors[trap.owner % PlayerColors.length];
+    const jaws = trap.kind === 'mine' ? makeMine(color) : makeTrap(color);
     jaws.position.copy(this.topOf(p.spaceId));
     this.scene.add(jaws);
     this.game.audio.play('pop');
     await this.tasks.tween(0.25, (k) => jaws.scale.set(1 + k * 0.4, 1 + Math.sin(k * Math.PI) * 2, 1 + k * 0.4), easeOut);
     this.scene.remove(jaws);
     p.character.setExpression('surprised');
-    await this.say(`SNAP! ${p.character.def.name} stepped on ${this.players[trap.owner].character.def.name}'s Snap Trap!`, undefined, 1.2);
-    const out = await this.hurt(p, 5);
+    const owner = this.players[trap.owner].character.def.name;
+    if (trap.kind === 'mine') {
+      this.game.audio.play('boom');
+      await this.say(`SPLOOSH! ${p.character.def.name} set off one of ${owner}'s Jelly Mines!`, undefined, 1.2);
+    } else {
+      await this.say(`SNAP! ${p.character.def.name} stepped on ${owner}'s Snap Trap!`, undefined, 1.2);
+    }
+    const out = await this.hurt(p, trapDamage(trap));
     counter.style.visibility = '';
     p.character.pose = 'walk';
     return out;
@@ -1171,10 +1862,11 @@ export class BoardScene implements Scene {
   private renderTraps(): void {
     for (const v of this.trapViews) this.scene.remove(v);
     this.trapViews = this.traps.map((t) => {
-      const mesh = makeTrap(PlayerColors[t.owner % PlayerColors.length]);
+      const color = PlayerColors[t.owner % PlayerColors.length];
+      const mesh = t.kind === 'mine' ? makeMine(color) : makeTrap(color);
       mesh.position.copy(this.topOf(t.spaceId));
-      mesh.position.x -= 0.6;
-      mesh.scale.setScalar(0.7);
+      mesh.position.x -= t.kind === 'mine' ? -0.6 : 0.6;
+      mesh.scale.setScalar(t.kind === 'mine' ? 0.9 : 0.7);
       this.scene.add(mesh);
       return mesh;
     });
@@ -1347,7 +2039,7 @@ export class BoardScene implements Scene {
       roundColors: [...this.roundColors],
       lastMinigame: this.lastMinigame,
       lastFive: this.lastFive,
-      players: this.players.map((p) => ({ spaceId: p.spaceId, coins: p.coins, stars: p.stars, item: p.item, hp: p.hp, stats: { ...p.stats } })),
+      players: this.players.map((p) => ({ spaceId: p.spaceId, coins: p.coins, stars: p.stars, item: p.item, hp: p.hp, status: { ...p.status }, stats: { ...p.stats } })),
       piles: this.piles.map((o) => ({ ...o })),
       traps: this.traps.map((t) => ({ ...t })),
       rules: this.rules?.save() ?? null,
@@ -1374,7 +2066,7 @@ export class BoardScene implements Scene {
     s.players.forEach((d, i) => {
       const p = this.players[i];
       moved ||= p.spaceId !== d.spaceId;
-      Object.assign(p, { spaceId: d.spaceId, coins: d.coins, stars: d.stars, item: d.item, hp: d.hp, stats: { ...d.stats } });
+      Object.assign(p, { spaceId: d.spaceId, coins: d.coins, stars: d.stars, item: d.item, hp: d.hp, status: { ...d.status }, stats: { ...d.stats } });
     });
     if (JSON.stringify(s.piles) !== JSON.stringify(this.piles)) {
       this.piles = s.piles.map((o) => ({ ...o }));
@@ -1390,7 +2082,11 @@ export class BoardScene implements Scene {
 
   digest(): number {
     let h = this.turn * 31 + this.active + this.starSpace * 7 + (this.runner?.active ? 1000 : 0);
-    for (const p of this.players) h = Math.imul(h, 16777619) ^ (p.spaceId * 997 + p.coins * 31 + p.stars + p.hp * 7919);
+    for (const p of this.players) {
+      const st = p.status;
+      h = Math.imul(h, 16777619) ^ (p.spaceId * 997 + p.coins * 31 + p.stars + p.hp * 7919);
+      h = Math.imul(h, 16777619) ^ (+st.shield + 2 * +st.mirror + 4 * +st.stun + 8 * +st.dizzy + 16 * st.poison);
+    }
     h = Math.imul(h, 16777619) ^ (this.piles.length * 131 + this.traps.length);
     if (this.rules) for (const ch of JSON.stringify([this.rules.save(), this.spaces.map((s) => s.next)])) h = Math.imul(h, 16777619) ^ ch.charCodeAt(0);
     return h >>> 0;
@@ -1580,7 +2276,7 @@ export class BoardScene implements Scene {
 
   private refreshHud(): void {
     this.hud.setPlayers(
-      this.players.map((p) => ({ character: p.character, coins: p.coins, stars: p.stars, cpu: !p.seat.controller, item: p.item, hp: p.hp, maxHp: MAX_HP })),
+      this.players.map((p) => ({ character: p.character, coins: p.coins, stars: p.stars, cpu: !p.seat.controller, item: p.item, hp: p.hp, maxHp: MAX_HP, status: statusTags(p.status) })),
       this.active,
     );
   }
@@ -1615,6 +2311,22 @@ export class BoardScene implements Scene {
       this.star.rotation.y = this.t * 2;
     }
     for (const v of this.pileViews) v.mesh.rotation.y = this.t * 1.5;
+    for (const v of this.trapViews) {
+      const bulb = (v as THREE.Group & { bulb?: THREE.Sprite }).bulb;
+      if (bulb) bulb.material.opacity = 0.4 + 0.5 * (Math.sin(this.t * 6) > 0 ? 1 : 0);
+    }
+    this.players.forEach((p, i) => {
+      const v = this.statusViews[i];
+      const st = p.status;
+      v.root.position.copy(p.character.position);
+      v.root.scale.copy(p.character.scale);
+      v.bubble.visible = st.shield;
+      v.mirror.visible = st.mirror;
+      v.spores.visible = st.poison > 0;
+      v.net.visible = st.stun;
+      v.dizzy.visible = st.dizzy;
+      animateStatus(v, this.t + i);
+    });
 
     // Smooth follow camera.
     this.camFocus.lerp(this.camTarget, Math.min(1, dt * 3));
@@ -1625,4 +2337,21 @@ export class BoardScene implements Scene {
     this.sun.position.copy(this.sun.target.position).add(SUN_OFFSET);
     this.hud.update();
   }
+}
+
+/** Little HUD badges for whatever is affecting a player. */
+/** A soft additive flash, for blasts and drifting motes. */
+function glowFlash(color: number): THREE.Sprite {
+  return glowSprite(color, 1, 1);
+}
+
+function statusTags(st: Status): string {
+  const tag = (glyph: string, title: string, color: string) => `<span class="status-chip" style="background:${color}" title="${title}">${glyph}</span>`;
+  return [
+    st.shield ? tag('◯', 'Bubble Shield: blocks the next hit', '#9fe6ff') : '',
+    st.mirror ? tag('◈', 'Mirror Shell: reflects the next attack', '#d9e4ff') : '',
+    st.poison ? tag(`☠${st.poison}`, `Poisoned: ${st.poison} more turn${st.poison === 1 ? '' : 's'}`, '#b38bff') : '',
+    st.stun ? tag('#', 'Netted: skips the next move', '#9fd4c9') : '',
+    st.dizzy ? tag('✦', 'Dizzy: next roll only goes up to 5', '#fff3d6') : '',
+  ].join('');
 }
