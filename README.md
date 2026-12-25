@@ -45,10 +45,23 @@ You carry one item at a time. Get them from purple gift spaces or the yellow sho
 | Snap Trap | 5 | Hide a trap on your space; the next rival to step on it takes 5 damage |
 | Quake Drum | 10 | 3 damage to every rival within 3 spaces |
 | Bowling Boulder | 15 | Roll a boulder 10 spaces ahead; 4 damage to every rival in its path |
+| Fizz Bomb | 10 | Lob at a rival up to 6 spaces away; 3 damage to every rival within 1 space of them |
+| Sky Anvil | 15 | Drop an anvil on the rival in the lead for 6 damage |
+| Sunbeam Prism | 10 | 3 damage to every rival up to 8 spaces behind you |
+| Jelly Mines | 10 | Scatter 3 mines within 4 spaces; each deals 3 damage to the first rival to step on it |
+| Leech Lantern | 10 | Drain 3 HP from a rival up to 4 spaces away and keep it |
+| Cream Pie | 5 | 2 damage to a rival up to 3 spaces away, and their next roll only goes up to 5 |
+| Gloom Spores | 10 | Poison any rival: 1 damage at the start of each of their next 3 turns |
+| Grapple Hook | 10 | Yank a rival up to 7 spaces away onto your space and hit for 2 |
+| Snare Net | 10 | 1 damage to a rival up to 5 spaces away, and they skip their next move |
+| Hornet Hive | 15 | 2 damage to every rival on the board |
+| Berry Tonic | 5 | Heal 5 HP |
+| Bubble Shield | 10 | Blocks the next hit of any kind (poison still ticks) |
+| Mirror Shell | 15 | The next attack a rival aims at you bounces back at them |
 
 ### Board HP and knockouts
 
-Everyone starts with 10 HP on the board. The last five items above deal damage. A player who drops to 0 HP is knocked out: half their coins (rounded up) spill onto spaces within 2 steps of where they fell, and they respawn at the start with full HP. Any other player who walks past or lands on a spilled pile scoops it up; you can't loot your own coins. Snap Traps and spilled coins trigger on every space you pass, not just where you stop.
+Everyone starts with 10 HP on the board. Every item from the Cork Cannon down is a combat item: 15 that deal damage and 3 that heal or guard you. Status effects (shield, mirror, poison, net, dizzy) show as badges under the HP bar and around the character, and a knockout clears them. A player who drops to 0 HP is knocked out: half their coins (rounded up) spill onto spaces within 2 steps of where they fell, and they respawn at the start with full HP. Any other player who walks past or lands on a spilled pile scoops it up; you can't loot your own coins. Snap Traps, Jelly Mines and spilled coins trigger on every space you pass, not just where you stop.
 
 Orange bolt spaces start a battle: everyone pays into a pot and the minigame winners split it. In the last 5 turns blue and red spaces count double. At the end, three bonus stars go to the top minigame earner, the richest moment and the most green spark spaces.
 

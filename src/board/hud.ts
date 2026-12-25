@@ -13,6 +13,8 @@ export interface HudPlayer {
   /** Board health; shown as a bar when set. */
   hp?: number;
   maxHp?: number;
+  /** Status badges (shielded, poisoned...), already as HTML. */
+  status?: string;
 }
 
 /** Board-game overlay: player panels, turn counter, dialog box, floating labels. */
@@ -63,7 +65,7 @@ export class Hud {
       el.innerHTML = `
         <div class="rank">${ordinal(ranks[i])}</div>
         <div class="who"><div class="name">${p.character.def.name}${p.cpu ? ' <span class="cpu">CPU</span>' : ''}</div>
-        <div class="stats"><span class="star">★ ${p.stars}</span><span class="coin">● ${p.coins}</span>${p.item ? itemChip(p.item) : ''}</div>${hpBar(p)}</div>`;
+        <div class="stats"><span class="star">★ ${p.stars}</span><span class="coin">● ${p.coins}</span>${p.item ? itemChip(p.item) : ''}${p.status ?? ''}</div>${hpBar(p)}</div>`;
     });
   }
 

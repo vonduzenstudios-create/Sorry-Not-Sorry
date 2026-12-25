@@ -21,10 +21,54 @@ export interface CoinPile {
   amount: number;
 }
 
-/** A Snap Trap hidden on a space; it bites the first rival of `owner` to step on it. */
+/** A Snap Trap (or Jelly Mine) on a space; it bites the first rival of `owner` to step on it. */
 export interface Trap {
   spaceId: number;
   owner: number;
+  /** Left out for Snap Traps, which came first. */
+  kind?: 'mine';
+}
+
+/** Damage a hazard deals when it goes off. */
+export function trapDamage(t: Trap): number {
+  return t.kind === 'mine' ? 3 : 5;
+}
+
+/** Lasting effects from combat items. All of it is in the board snapshot. */
+export interface Status {
+  /** Bubble Shield: the next hit does nothing. */
+  shield: boolean;
+  /** Mirror Shell: the next rival's attack bounces back at them. */
+  mirror: boolean;
+  /** Gloom Spores: turns of poison left, 1 damage at the start of each. */
+  poison: number;
+  /** Snare Net: skips the next move. */
+  stun: boolean;
+  /** Cream Pie: the next roll only goes up to 5. */
+  dizzy: boolean;
+}
+
+export function freshStatus(): Status {
+  return { shield: false, mirror: false, poison: 0, stun: false, dizzy: false };
+}
+
+/** Every space up to `n` steps back along the paths that lead into `from`. */
+export function behind(spaces: Space[], from: number, n: number): Set<number> {
+  const prev = spaces.map(() => [] as number[]);
+  for (const s of spaces) for (const id of s.next) prev[id].push(s.id);
+  const out = new Set<number>();
+  let ring = [from];
+  for (let i = 0; i < n && ring.length; i++) {
+    const nextRing: number[] = [];
+    for (const id of ring)
+      for (const p of prev[id])
+        if (!out.has(p) && p !== from) {
+          out.add(p);
+          nextRing.push(p);
+        }
+    ring = nextRing;
+  }
+  return out;
 }
 
 /** Spaces you can reach in both directions, so ranges reach players behind you too. */
