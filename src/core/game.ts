@@ -19,6 +19,13 @@ export class Game {
 
   /** Set while playing online; the game then advances in lockstep. */
   net: Lockstep | null = null;
+  /**
+   * Online: no steps run while this is set (a minigame is being built). Every
+   * peer starts holding on the same frame and resumes from it, so peers that
+   * load at different speeds stay in step; the others simply wait for this
+   * one's input, as they would for any slow connection.
+   */
+  private held = false;
   private peer: { destroy(): void } | null = null;
   private acc = 0;
   private lastPump = 0;
@@ -91,6 +98,11 @@ export class Game {
     const now = performance.now();
     this.acc = Math.min(this.acc + (now - this.lastPump) / 1000, STEP * 10);
     this.lastPump = now;
+    if (this.held) {
+      net.keepAlive();
+      this.lastStep = now;
+      return;
+    }
     // Behind the others (bundles piling up)? Step without waiting for the clock.
     if (!this.stepQueued && net.ready() && (this.acc >= STEP || net.behind())) {
       this.stepQueued = true;
@@ -100,10 +112,16 @@ export class Game {
     this.showWaiting(!net.ready() && now - this.lastStep > 500);
   };
 
+  /** See `held`. Offline this changes nothing: the scene just has nothing to do meanwhile. */
+  holdSteps(on: boolean): void {
+    this.held = on;
+    if (!on) this.pump();
+  }
+
   private runStep(): void {
     this.stepQueued = false;
     const net = this.net;
-    if (!net || !net.ready()) return;
+    if (!net || !net.ready() || this.held) return;
     net.step();
     this.scenes.update(STEP);
     this.acc = Math.max(0, this.acc - STEP);

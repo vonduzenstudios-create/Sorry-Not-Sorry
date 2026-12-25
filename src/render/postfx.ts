@@ -170,6 +170,11 @@ export class PostFx {
     for (let i = 0; i < LEVELS; i++) this.mips.push(new THREE.WebGLRenderTarget(1, 1, { ...flat, type: THREE.HalfFloatType }));
   }
 
+  /** Where the scene itself is drawn; shaders compiled for it match the real frame. */
+  get target(): THREE.WebGLRenderTarget {
+    return this.scene;
+  }
+
   /** Size in physical pixels. */
   setSize(w: number, h: number): void {
     this.scene.setSize(w, h);

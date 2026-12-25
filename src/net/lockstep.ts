@@ -252,6 +252,18 @@ export class Lockstep {
     }
   }
 
+  /**
+   * Guests: a sign of life while this peer holds its steps (building a
+   * minigame), so the host doesn't take the silence for a dropped player.
+   */
+  keepAlive(): void {
+    if (this.isHost || this.closed) return;
+    const now = performance.now();
+    if (now - this.lastPing < PING_EVERY) return;
+    this.lastPing = now;
+    this.links[0].send({ t: 'p' });
+  }
+
   close(): void {
     this.closed = true;
     for (const l of this.links) l.close();

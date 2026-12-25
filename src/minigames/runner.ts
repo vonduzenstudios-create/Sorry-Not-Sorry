@@ -21,15 +21,18 @@ export class MinigameRunner {
   private preview: MinigamePreview | null = null;
   private clock: HTMLDivElement | null = null;
   private remaining = 0;
+  /** Building a minigame behind the curtain; nothing else moves meanwhile. */
+  private loading = false;
 
   constructor(private game: Game) {}
 
   get active(): boolean {
-    return this.mg !== null;
+    return this.mg !== null || this.loading;
   }
 
   update(dt: number): void {
     this.tasks.update(dt);
+    if (this.loading) return;
     this.preview?.update(dt);
     const mg = this.mg;
     if (!mg) return;
@@ -48,16 +51,20 @@ export class MinigameRunner {
   /** Returns the winners (possibly none) and everyone's finishing place. */
   async run(def: MinigameDef, players: MinigamePlayer[], mode: MinigameMode = 'round'): Promise<MinigameResult> {
     const game = this.game;
+    const curtain = await this.raiseCurtain(def, mode, false);
     game.ui.root.classList.add('in-minigame');
     const overlay = game.ui.add('mg-overlay');
-    const mg = def.create();
-    mg.init(game, players, overlay);
-    this.mg = mg;
-    game.renderer.setView(mg.scene, mg.camera);
-
+    overlay.style.visibility = 'hidden';
+    const mg = await this.load(def, players, overlay);
     // Preview: rules, controls and practice pads. Practice rounds loop back here.
+    // Built behind the curtain too: its pads are a little scene of their own.
     const preview = new MinigamePreview(game, def, players, mode, overlay);
+    await game.renderer.prepare(preview.scene, preview.camera);
+    this.loaded();
+    this.mg = mg;
     this.preview = preview;
+    overlay.style.visibility = '';
+    await this.lowerCurtain(curtain);
     let t = 0;
     for (;;) {
       t = 0;
@@ -105,7 +112,64 @@ export class MinigameRunner {
     game.ui.root.classList.remove('in-minigame');
     this.clock = null;
     this.mg = null;
+    // Arenas run to a million triangles or more; let the GPU have them back.
+    releaseScene(game.renderer.three, mg.scene, { keepMaterials: true });
     return { winners, placement };
+  }
+
+  /**
+   * Covers the screen before the heavy lifting starts, and waits until the
+   * cover has really been painted. Its animation runs on the compositor, so
+   * it keeps moving while the page is busy building the arena.
+   */
+  private async raiseCurtain(def: MinigameDef, mode: MinigameMode, practice: boolean): Promise<HTMLDivElement> {
+    const kind = practice ? 'Practice round' : mode === 'duel' ? 'Duel' : mode === 'battle' ? 'Battle minigame' : KIND_LABEL[def.kind];
+    const curtain = this.game.ui.add(
+      'mg-overlay mg-curtain',
+      `<div class="mgc-stripes"></div>
+       <div class="mgc-card">
+         <div class="mgc-kind">${kind}</div>
+         <div class="mgc-name">${def.name}</div>
+         <div class="mgc-loading">Get ready<span class="mgc-dots"><i></i><i></i><i></i></span></div>
+       </div>`,
+    );
+    this.loading = true;
+    await this.tasks.tween(0.28, (k) => (curtain.style.opacity = String(k)));
+    // Two more frames, so the opaque cover is on screen before the page stalls.
+    let frames = 0;
+    await this.tasks.until(() => ++frames > 2);
+    return curtain;
+  }
+
+  private async lowerCurtain(curtain: HTMLDivElement): Promise<void> {
+    curtain.classList.add('lifting');
+    await this.tasks.tween(0.35, (k) => (curtain.style.opacity = String(1 - k)));
+    curtain.remove();
+  }
+
+  /**
+   * Builds the minigame behind the curtain: the arena, its shaders (compiled
+   * in the background where the browser allows), one warm-up frame for the
+   * uploads. The game state stays frozen until `loaded`; online, no steps
+   * run at all until then.
+   */
+  private async load(def: MinigameDef, players: MinigamePlayer[], overlay: HTMLDivElement): Promise<Minigame> {
+    const game = this.game;
+    this.loading = true;
+    // Online, the frame stops here until this peer has loaded (see Game.holdSteps).
+    game.holdSteps(true);
+    const mg = def.create();
+    mg.init(game, players, overlay);
+    await game.renderer.prepare(mg.scene, mg.camera);
+    game.renderer.setView(mg.scene, mg.camera);
+    game.renderer.render();
+    return mg;
+  }
+
+  /** Loading is over: the game state moves again (online, steps resume on the frame they stopped). */
+  private loaded(): void {
+    this.loading = false;
+    this.game.holdSteps(false);
   }
 
   /**
@@ -167,10 +231,14 @@ export class MinigameRunner {
     const game = this.game;
     const overlay = game.ui.add('mg-overlay');
     const stand = players.map((p) => ({ ...p, character: new Character(p.character.def), alive: true, data: {} }));
-    const mg = def.create();
-    mg.init(game, stand, overlay);
+    this.mg = null;
+    const curtain = await this.raiseCurtain(def, 'round', true);
+    overlay.style.visibility = 'hidden';
+    const mg = await this.load(def, stand, overlay);
+    this.loaded();
     this.mg = mg;
-    game.renderer.setView(mg.scene, mg.camera);
+    overlay.style.visibility = '';
+    await this.lowerCurtain(curtain);
     await this.round(def, mg, overlay, true);
     overlay.remove();
     this.clock = null;
@@ -188,6 +256,8 @@ function teamWinners(def: MinigameDef, players: MinigamePlayer[], winners: numbe
 }
 
 const PLACE = ['1st', '2nd', '3rd', '4th'];
+
+const KIND_LABEL: Record<MinigameDef['kind'], string> = { ffa: '4-player minigame', '2v2': '2 vs 2 minigame', '1v3': '1 vs 3 minigame' };
 
 function placesHtml(players: MinigamePlayer[], placement: number[][]): string {
   let place = 0;

@@ -58,6 +58,7 @@ import { easeOut, easeOutBack, linear, Tasks } from '../core/tasks';
 import type { Controller } from '../input/input';
 import { MINIGAMES } from '../minigames';
 import { makeMinigamePlayers } from '../minigames/players';
+import { spinRoulette } from '../minigames/roulette';
 import { MinigameRunner } from '../minigames/runner';
 import type { MinigameDef, MinigameKind, MinigameMode, MinigamePlayer, MinigameResult } from '../minigames/types';
 import { addLights, skyDome } from '../render/environment';
@@ -69,6 +70,7 @@ import { EndingScene, type FinalPlayer } from './ending';
 const STAR_COST = 20;
 /** Combat item props are modelled life size; this makes them read from the board camera. */
 const PROP_SCALE = 1.6;
+const ROULETTE_LABEL: Record<MinigameKind, string> = { ffa: '4-Player', '2v2': '2 vs 2', '1v3': '1 vs 3' };
 const START_COINS = 10;
 const CAMERA_OFFSET = new THREE.Vector3(0, 16, 14);
 const SUN_OFFSET = new THREE.Vector3(8, 14, 6);
@@ -1939,8 +1941,14 @@ export class BoardScene implements Scene {
 
   /** Plays a minigame and returns to the board view and music. */
   private async playMinigame(def: MinigameDef, players: MinigamePlayer[], mode: MinigameMode): Promise<MinigameResult> {
+    // The roulette shows every game that could have come up; the pick is already made.
+    const pool = mode === 'duel' ? MINIGAMES.filter((m) => m.duel) : MINIGAMES.filter((m) => m.kind === def.kind);
+    const label = mode === 'duel' ? 'Duel' : mode === 'battle' ? 'Battle' : ROULETTE_LABEL[def.kind];
+    const wheel = await spinRoulette(this.game, this.tasks, label, pool, def);
     this.game.audio.stopSong();
+    // The wheel stays under the loading curtain, then hides with the rest of the HUD.
     const result = await this.runner.run(def, players, mode);
+    wheel.remove();
     this.game.renderer.setView(this.scene, this.camera);
     this.game.audio.playSong(this.board.song);
     for (const p of this.players) {
