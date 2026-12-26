@@ -311,7 +311,7 @@ export class BoardScene implements Scene {
       counter.el.textContent = String(steps);
       // Out of steps: the counter goes, so a "0" doesn't hang over shops and stars.
       if (steps === 0) counter.el.style.visibility = 'hidden';
-      this.game.audio.play('select');
+      this.game.audio.play('step');
       // Spilled coins and traps work on every space you pass, not just where you stop.
       if (await this.stepOn(p, counter.el)) {
         knockedOut = true;
@@ -522,7 +522,7 @@ export class BoardScene implements Scene {
     p.stats.maxCoins = Math.max(p.stats.maxCoins, p.coins);
     const head = p.character.position.clone().add(new THREE.Vector3(0, 2.2, 0));
     this.hud.popup(`${amount >= 0 ? '+' : ''}${real}`, head, amount >= 0);
-    this.game.audio.play(amount >= 0 ? 'coin' : 'back');
+    this.game.audio.play(amount >= 0 ? 'coin' : 'lose');
     p.character.pose = amount >= 0 ? 'cheer' : 'sulk';
     p.character.setExpression(amount >= 0 ? 'happy' : 'sad');
     this.refreshHud();
@@ -1263,7 +1263,7 @@ export class BoardScene implements Scene {
     this.refreshHud();
     const ch = p.character;
     this.hud.popup(`+${gain} ♥`, ch.position.clone().add(new THREE.Vector3(0, 2.4, 0)), true);
-    this.game.audio.play('star');
+    this.game.audio.play('heal');
     ch.setExpression('happy');
     const heart = makeHeart();
     const base = ch.position.clone().add(new THREE.Vector3(0, 1.4, 0));
@@ -1765,7 +1765,7 @@ export class BoardScene implements Scene {
     v.hp = Math.max(0, v.hp - dmg);
     this.refreshHud();
     this.hud.popup(`-${dmg} ♥`, ch.position.clone().add(new THREE.Vector3(0, 2.4, 0)), false);
-    this.game.audio.play('boom');
+    this.game.audio.play('hurt');
     ch.pose = 'sulk';
     ch.setExpression('sad');
     const base = ch.position.y;

@@ -48,12 +48,17 @@ export class LobbyScene implements Scene {
     this.scene.add(island);
     ROSTER.forEach((def, i) => {
       const c = new Character(def);
-      c.position.set((i - (ROSTER.length - 1) / 2) * Math.min(1.7, 6.8 / ROSTER.length), 0, 1);
+      // A shallow arc across the front of the island, everyone turned to the camera.
+      const k = ROSTER.length > 1 ? i / (ROSTER.length - 1) - 0.5 : 0;
+      const a = k * 1.9;
+      c.position.set(Math.sin(a) * 4.1, 0, 1.5 - (1 - Math.cos(a)) * 2.4);
+      c.rotation.y = -a * 0.45;
       this.scene.add(c);
       this.characters.push(c);
     });
-    this.camera.position.set(0, 3.5, 11);
-    this.camera.lookAt(0, 1.6, 0);
+    // Framed low so the panel above sits over open sky, not over the players' heads.
+    this.camera.position.set(0, 4.6, 12);
+    this.camera.lookAt(0, 2.9, 0);
     game.renderer.setView(this.scene, this.camera);
 
     game.ui.add('screen-title', this.role === 'host' ? 'Host a game' : 'Join a game');
@@ -74,7 +79,7 @@ export class LobbyScene implements Scene {
     try {
       const { code, peer } = await hostRoom(
         (link) => this.addGuest(link),
-        (msg) => this.fail(`Couldn't open a room: ${msg}`),
+        (msg) => this.fail(roomError(msg)),
       );
       if (this.done) return void peer.destroy();
       this.peer = peer;
@@ -250,4 +255,12 @@ export class LobbyScene implements Scene {
       this.peer?.destroy();
     }
   }
+}
+
+/** PeerJS reports failures as terse codes; say what they mean for the player. */
+function roomError(code: string): string {
+  if (code === 'network' || code === 'server-error' || code === 'socket-error' || code === 'socket-closed') return "Couldn't reach the online service. Check your connection, then press B and try again.";
+  if (code === 'browser-incompatible') return "This browser can't play online. Try a recent Chrome, Edge, Firefox or Safari.";
+  if (code === 'unavailable-id') return 'That room code is taken. Press B and host again for a new one.';
+  return `Couldn't open a room (${code}). Press B and try again.`;
 }
