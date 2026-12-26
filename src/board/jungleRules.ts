@@ -81,7 +81,7 @@ export function jungleRules(ctx: BoardContext, map: JungleMap, bridges: RopeBrid
       1.1,
       (k) => {
         fall.forEach((i, j) => bridges[i].pose(1 - k, worn[j]));
-        for (const i of grow) bridges[i].pose(k, 0);
+        for (const i of grow) bridges[i].pose(k, 0, true);
       },
       linear,
     );
