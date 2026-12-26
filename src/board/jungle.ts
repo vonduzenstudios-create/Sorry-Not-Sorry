@@ -302,7 +302,7 @@ function buildStage(scene: THREE.Scene, map: JungleMap): Stage {
     const off = (rand() < 0.5 ? -1 : 1) * (0.7 + rand() * 1.1);
     const [x, z] = [p.x - v.z * off, p.z + v.x * off];
     const r = 0.25 + rand() * 0.35;
-    if (openWater(x, z, r)) rocks.push([x, z, r]);
+    if (openWater(x, z, r) && !CROC.near(x, z, r + 1.1)) rocks.push([x, z, r]);
   }
   rocks.forEach(([x, z, r], i) => kit.plant(`boulder${i % 4}`, boulders[i % 4], stone, [{ x, z, y: WATER_Y - r * 0.35, ry: i * 2.1, s: r * 1.9 }]));
   scene.add(land.river(rocks));
@@ -314,7 +314,7 @@ function buildStage(scene: THREE.Scene, map: JungleMap): Stage {
     const v = riverCurve.getTangentAt(u);
     const off = (rand() < 0.5 ? -1 : 1) * (0.5 + rand() * 1);
     const [x, z] = [p.x - v.z * off, p.z + v.x * off];
-    if (!openWater(x, z, 0.6) || rocks.some(([a, b, r]) => Math.hypot(a - x, b - z) < r + 0.8)) continue;
+    if (!openWater(x, z, 0.6) || CROC.near(x, z, 0.65) || rocks.some(([a, b, r]) => Math.hypot(a - x, b - z) < r + 0.8)) continue;
     const kind = n % 3;
     kit.plant(`lotus${kind}`, () => flora.lotus(kind), pads, [{ x, z, y: WATER_Y + 0.01, ry: rand() * 6, s: 0.8 + rand() * 0.5 }]);
     if (n % 6 === 2) {
@@ -330,7 +330,7 @@ function buildStage(scene: THREE.Scene, map: JungleMap): Stage {
   const inTemple = (x: number, z: number, pad: number) => Math.abs(x - tx) < ruins.TIERS[0].w / 2 + pad && z < tz - 1 && z > tz - 16;
   const blocked = (x: number, z: number, r: number) =>
     land.trail(x, z) < 1.5 + r || shore(x, z) < 0.15 + r || pavedDist(x, z) < r || z < cliffLine(x) + 1 + r || inTemple(x, z, 0.4 + r) || nearSlide(x, z) || zones.some(([a, b, q]) => Math.hypot(x - a, z - b) < q + r);
-  /** True when something `h` tall at (x, z) would hide a space from the camera, which always looks from the south. */
+  /** True when something `h` tall at (x, z) would hide a space from the camera, which always looks from the south. Pass the largest size it can grow to. */
   const hides = (x: number, z: number, w: number, h: number) => spaces.some((s) => Math.abs(s.pos.x - x) < w + 0.8 && z > s.pos.z - 0.5 && z - s.pos.z < (h - s.pos.y) * 0.95 + 0.6);
   const pick = (count: number, extent: number, r: number, w = 0, h = 0) => scatter(rand, spaces, { count, extent, clearance: 1.6 + r, reject: (x, z) => blocked(x, z, r) || (h > 0 && hides(x, z, w, h)) });
   const grow = (key: string, build: () => Model, at: [number, number][], size: [number, number], mat: THREE.Material, room: number, shade: number, shadow = true) => {
@@ -349,18 +349,18 @@ function buildStage(scene: THREE.Scene, map: JungleMap): Stage {
   // Giants round the rim, thick enough to close the map in.
   const trees = [0, 1, 2].map((k) => () => flora.canopyTree(k));
   for (let k = 0; k < 3; k++) {
-    grow(`tree${k}`, trees[k], pick(24, 44, 1.1, 2.9, 6.2), [0.95, 1.4], crowns, 1.25, 2.2);
+    grow(`tree${k}`, trees[k], pick(24, 44, 1.1, 2.9 * 1.4, 6.2 * 1.4), [0.95, 1.4], crowns, 1.25, 2.2);
   }
   // A few hand-placed ones frame the usual camera view.
-  for (const [x, z, k] of [[-31, -8, 0], [31.5, -9, 1], [-31, 9, 2], [32, 13, 0], [24, -15, 2], [-27, -14, 1], [12, -21, 0], [-10.5, -21, 2]]) if (!blocked(x, z, 0.6)) grow(`tree${k}`, trees[k], [[x, z]], [1.1, 1.35], crowns, 1.25, 2.2);
+  for (const [x, z, k] of [[-31, -8, 0], [31.5, -9, 1], [-31, 9, 2], [32, 13, 0], [24, -15, 2], [-27, -14, 1], [12, -21, 0], [-10.5, -21, 2]]) if (!blocked(x, z, 0.6) && !hides(x, z, 2.9 * 1.35, 6.2 * 1.35)) grow(`tree${k}`, trees[k], [[x, z]], [1.1, 1.35], crowns, 1.25, 2.2);
   for (let x = -43; x < 42; x += 2.6 + rand() * 1.4) {
     if (Math.abs(x - FALLS_X) < 3.4) continue;
     const k = Math.floor(rand() * 3);
     kit.plant(`tree${k}`, trees[k], crowns, [{ x, z: cliffLine(x) - 3.6 - rand() * 2.5, y: CLIFF_TOP - 0.5, ry: rand() * 6, s: 0.8 + rand() * 0.45 }]);
   }
   kit.plant('tree1', trees[1], crowns, [{ x: 19.2, y: ruins.TOWER_TOP - 1.2, z: -13, s: 0.72 }]);
-  for (let k = 0; k < 2; k++) grow(`palm${k}`, () => flora.palm(k), pick(9, 34, 0.5, 1.4, 4.2), [0.85, 1.1], leaves, 0.7, 1.3);
-  grow('bamboo', flora.bamboo, pick(12, 38, 0.6, 0.9, 3.8), [0.85, 1.15], leaves, 0.7, 0.9);
+  for (let k = 0; k < 2; k++) grow(`palm${k}`, () => flora.palm(k), pick(9, 34, 0.5, 1.4 * 1.1, 4.2 * 1.1), [0.85, 1.1], leaves, 0.7, 1.3);
+  grow('bamboo', flora.bamboo, pick(12, 38, 0.6, 0.9 * 1.15, 3.8 * 1.15), [0.85, 1.15], leaves, 0.7, 0.9);
   for (let k = 0; k < 2; k++) grow(`banana${k}`, () => flora.banana(k), pick(20, 36, 0.55, 0.9, 1.9), [0.8, 1.2], leaves, 0.75, 0.9);
   grow('log', flora.fallenLog, pick(5, 28, 1.2, 1.4, 1), [0.9, 1.15], leaves, 1.2, 1.1);
   grow('ear', flora.elephantEar, pick(34, 34, 0.45, 0.6, 1), [0.75, 1.15], leaves, 0.6, 0.6);
@@ -433,8 +433,10 @@ function buildStage(scene: THREE.Scene, map: JungleMap): Stage {
   }
   ([[0xe2352b, 0x1f7fd0, 0xf6e7c8], [0x1c6fd6, 0xf7b51e, 0x2a2430], [0x35a84a, 0xe8452e, 0xf3c13a], [0xf4c21f, 0x2aa7a0, 0x2a2430]] as const).forEach(([body, wing, beak], i) => {
     const b = bird(body, wing, beak);
+    // Small and well below the lens, so a fly-past never fills the screen.
+    b.group.scale.setScalar(0.6);
     scene.add(b.group);
-    life.birds.push({ ...b, cx: [-16, 15, 0, 24][i], cz: [-10, -8, 6, 8][i], r: 5 + i * 2, y: 6.5 + i, speed: [-0.35, 0.3, 0.24, -0.28][i], phase: i * 1.7 });
+    life.birds.push({ ...b, cx: [-16, 15, 0, 24][i], cz: [-10, -8, 6, 8][i], r: 5 + i * 2, y: 7.6 + i * 0.6, speed: [-0.35, 0.3, 0.24, -0.28][i], phase: i * 1.7 });
   });
   [0x2f8fff, 0xffa01e, 0xf04c8c, 0x9a62f0, 0xffe04a].forEach((c, k) => {
     for (let i = 0; i < 3; i++) {
@@ -541,6 +543,66 @@ function followShadows(scene: THREE.Scene, ground: THREE.Mesh): void {
   };
 }
 
+/**
+ * The croc's beat: a closed loop along the southern bend, keeping to one
+ * side of the river going and the other coming back, so it never has to
+ * sink out of sight to turn round.
+ */
+const CROC = (() => {
+  const [a, b] = [riverAt(18, 7.6), riverAt(-12, 10.7)];
+  const len = riverCurve.getLength() * Math.abs(b - a);
+  const w = 0.7;
+  const arc = Math.PI * w;
+  const total = 2 * (len + arc);
+  const p = new THREE.Vector3();
+  const d = new THREE.Vector3();
+  /** Point and heading `dist` units along the river from `a`, `off` to its right. */
+  const along = (dist: number, off: number, out: THREE.Vector3) => {
+    const u = a + ((b - a) * dist) / len;
+    riverCurve.getPointAt(u, p);
+    riverCurve.getTangentAt(u, d).multiplyScalar(Math.sign(b - a)).setY(0).normalize();
+    return out.set(p.x - d.z * off, 0, p.z + d.x * off);
+  };
+  const turn = (dist: number, k: number, back: number, out: THREE.Vector3): number => {
+    along(dist, 0, out);
+    const [dx, dz] = [d.x * back, d.z * back];
+    const [c, s] = [Math.cos(k), Math.sin(k)];
+    // From the right bank (relative to `back`), round the far side, to the left bank.
+    out.x += -dz * w * c + dx * w * s;
+    out.z += dx * w * c + dz * w * s;
+    return Math.atan2(dz * s * w + dx * c * w, -dx * s * w + dz * c * w);
+  };
+  const beat = {
+    /** Is anything within `r` of the croc's path? Rocks and lily pads keep out of its way. */
+    near(x: number, z: number, r: number): boolean {
+      return lane.some(([px, pz]) => Math.hypot(px - x, pz - z) < r);
+    },
+    /** Moves `out` to where the croc is after `s` units of swimming; returns its heading. */
+    at(s: number, out: THREE.Vector3): number {
+      let k = ((s % total) + total) % total;
+      if (k < len) {
+        along(k, w, out);
+        return Math.atan2(d.x, d.z);
+      }
+      k -= len;
+      if (k < arc) return turn(len, k / w, 1, out);
+      k -= arc;
+      if (k < len) {
+        along(len - k, -w, out);
+        return Math.atan2(-d.x, -d.z);
+      }
+      return turn(0, (k - len) / w, -1, out);
+    },
+  };
+  const lane: [number, number][] = [];
+  const v = new THREE.Vector3();
+  for (let s = 0; s < total; s += 0.4) {
+    beat.at(s, v);
+    lane.push([v.x, v.z]);
+  }
+  return beat;
+})();
+
 function updateLife(life: Life, t: number): void {
   jungleClock.value = t;
   life.idolGlow.material.opacity = 0.32 + Math.sin(t * 1.8) * 0.1;
@@ -557,19 +619,12 @@ function updateLife(life: Life, t: number): void {
     m.scale.setScalar(1.8 + k * 3.2);
     m.material.opacity = Math.sin(k * Math.PI) * 0.26;
   }
-  // The croc patrols the slow southern bend, nose first both ways.
+  // The croc patrols the slow southern bend: down one bank, a lazy U-turn, back up the other.
   {
-    const k = (t * 0.022) % 2;
-    const [a, b] = [riverAt(18, 7.6), riverAt(-12, 10.7)];
-    const u = a + (k < 1 ? k : 2 - k) * (b - a);
-    const dir = k < 1 ? 1 : -1;
-    const p = riverCurve.getPointAt(u);
-    const tan = riverCurve.getTangentAt(u);
-    // Turn round smoothly at each end.
-    const near = Math.min(k % 1, 1 - (k % 1));
     const { group, tail } = life.croc;
-    group.position.set(p.x, WATER_Y - 0.02 + Math.sin(t * 1.4) * 0.02 - Math.max(0, 0.02 - near) * 22, p.z);
-    group.rotation.y = Math.atan2(tan.x * dir, tan.z * dir) + Math.sin(t * 1.9) * 0.06;
+    const yaw = CROC.at(t * 0.6, group.position);
+    group.position.y = WATER_Y - 0.02 + Math.sin(t * 1.4) * 0.02;
+    group.rotation.y = yaw + Math.sin(t * 1.9) * 0.06;
     tail.forEach((j, i) => (j.rotation.y = Math.sin(t * 1.9 - i * 0.9) * 0.24));
   }
   for (const m of life.monkeys) m.pivot.rotation.set(Math.sin(t * m.speed * 0.7 + m.phase) * 0.12, 0, Math.sin(t * m.speed + m.phase) * 0.45);
