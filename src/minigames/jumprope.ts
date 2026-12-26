@@ -143,7 +143,7 @@ class JumpRopeJam extends Minigame {
         const c = p.character;
         if (c.position.y >= CLEAR) continue;
         // The rope sweeps toward -Z at the bottom, so it whips them that way.
-        knockOut(p, new THREE.Vector3(Math.sign(c.position.x) * 2, 2, -6));
+        knockOut(p, new THREE.Vector3(Math.sign(c.position.x) * 1.5, 2, -5));
         tripped = true;
       }
       if (tripped) this.game.audio.play('boom');
@@ -173,7 +173,22 @@ class JumpRopeJam extends Minigame {
       t.body.position.y = Math.abs(Math.sin(this.angle)) * 0.1;
       t.body.rotation.z = Math.sin(this.angle + i) * 0.025;
     });
-    for (const p of this.players) if (!p.alive) fall(p, dt);
+    for (const p of this.players) if (!p.alive) this.tumble(p, dt);
+  }
+
+  /** Tripped players are flung clear of the rope and sit out on the grass, dazed. */
+  private tumble(p: MinigamePlayer, dt: number): void {
+    const c = p.character;
+    if (p.data.sat) return;
+    fall(p, dt);
+    if (c.position.y > 0) return;
+    c.position.y = 0;
+    c.rotation.set(0, 0, 0);
+    c.land();
+    c.pose = 'sulk';
+    c.setExpression('sad');
+    p.data.sat = true;
+    this.dust.burst(c.position.clone().setY(0.1), { count: 12, colors: [0xffe7c0, 0xe8b58a], speed: 2, up: 1.2, life: 0.5, size: 0.08, gravity: 5 });
   }
 
   timeout(): number[] {

@@ -8,7 +8,8 @@ import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 const R0 = 2.7;
 /** A platform smaller than this crumbles into the sea. */
 const MIN_R = 0.75;
-const SHRINK = 0.32;
+/** Each pound takes this much off a rival's radius: about ten pounds to sink a fresh platform. */
+const SHRINK = 0.2;
 const GAP = 6.3;
 const SPEED = 4.6;
 const JUMP_V = 8.6;
@@ -496,6 +497,9 @@ class PlatformPop extends Minigame {
       o.character.setExpression('surprised');
     }
     if (pad.owner === p) return;
+    // CPUs catch their breath after a pound instead of hammering every hop,
+    // so a round lasts long enough to play rather than ending in seconds.
+    if (!p.controller) p.data.think = 1.4 + this.game.rng.next() * 1.4;
     pad.r -= SHRINK;
     if (pad.r < MIN_R) {
       pad.sinking = true;

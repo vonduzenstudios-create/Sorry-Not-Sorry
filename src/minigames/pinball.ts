@@ -502,7 +502,7 @@ class PinballPanic extends Minigame {
   }
 
   /** Puts a ball back in play along the top rail. */
-  private launch(i: number): void {
+  private launch(i: number, fanfare = false): void {
     const ball = this.balls[i];
     const n = this.players.length;
     ball.mesh.position.set(-3 + (6 * (i + 0.5)) / n, BALL, -HL + 1.2);
@@ -510,6 +510,11 @@ class PinballPanic extends Minigame {
     ball.out = 0;
     ball.mesh.visible = true;
     this.players[i].character.visible = true;
+    // A drained ball comes back with a flash, not out of thin air.
+    if (fanfare) {
+      this.sparks.fire(ball.mesh.position.clone().setY(0.5), [this.players[i].character.def.colors.accent, 0xffffff, 0xfff4c0], 16, 3, 0.06);
+      this.game.audio.play('pop');
+    }
   }
 
   private paintBumpers(): void {
@@ -583,7 +588,7 @@ class PinballPanic extends Minigame {
       const ball = this.balls[i];
       if (ball.out > 0) {
         ball.out -= dt;
-        if (ball.out <= 0) this.launch(i);
+        if (ball.out <= 0) this.launch(i, true);
         return;
       }
       ball.cool = Math.max(0, ball.cool - dt);

@@ -54,7 +54,7 @@ import { ROSTER } from '../characters/roster';
 import type { Game } from '../core/game';
 import type { Scene } from '../core/scene';
 import type { Seat } from '../core/session';
-import { easeOut, easeOutBack, linear, Tasks } from '../core/tasks';
+import { easeIn, easeOut, easeOutBack, linear, Tasks } from '../core/tasks';
 import type { Controller } from '../input/input';
 import { MINIGAMES } from '../minigames';
 import { makeMinigamePlayers } from '../minigames/players';
@@ -62,8 +62,9 @@ import { spinRoulette } from '../minigames/roulette';
 import { MinigameRunner } from '../minigames/runner';
 import type { MinigameDef, MinigameKind, MinigameMode, MinigamePlayer, MinigameResult } from '../minigames/types';
 import { addLights, skyDome } from '../render/environment';
-import { css, Palette, PlayerColors } from '../render/palette';
+import { css, PlayerColors } from '../render/palette';
 import { makeCoin, makeStar } from '../render/props';
+import { cachedModel, Model } from '../render/model';
 import { glowSprite } from '../board/decor';
 import { EndingScene, type FinalPlayer } from './ending';
 
@@ -139,7 +140,7 @@ export class BoardScene implements Scene {
   private star!: THREE.Mesh;
   private starSpace = -1;
   private grudge = makeGrudge();
-  private arrows: THREE.Mesh[] = [];
+  private arrows: THREE.Group[] = [];
   private t = 0;
   private sun!: THREE.DirectionalLight;
   private alive = true;
@@ -154,7 +155,7 @@ export class BoardScene implements Scene {
   private adj: number[][] = [];
   /** Coins spilled by knocked-out players, waiting to be scooped up. */
   private piles: CoinPile[] = [];
-  private pileViews: { mesh: THREE.Group; move: (by: THREE.Vector3) => void; remove: () => void }[] = [];
+  private pileViews: { mesh: THREE.Group; label: HTMLDivElement; move: (by: THREE.Vector3) => void; remove: () => void }[] = [];
   /** Snap Traps waiting on spaces. */
   private traps: Trap[] = [];
   private trapViews: THREE.Group[] = [];
@@ -308,6 +309,8 @@ export class BoardScene implements Scene {
       p.spaceId = nextId;
       steps--;
       counter.el.textContent = String(steps);
+      // Out of steps: the counter goes, so a "0" doesn't hang over shops and stars.
+      if (steps === 0) counter.el.style.visibility = 'hidden';
       this.game.audio.play('select');
       // Spilled coins and traps work on every space you pass, not just where you stop.
       if (await this.stepOn(p, counter.el)) {
@@ -370,7 +373,7 @@ export class BoardScene implements Scene {
     delete ch.userData.slide;
     const from = ch.position.clone();
     const target = to.clone().setY(to.y + SPACE_TOP);
-    ch.rotation.y = Math.atan2(target.x - from.x, target.z - from.z);
+    ch.faceToward(target.x, target.z);
     ch.pose = 'walk';
     ch.moveSpeed = 1;
     this.focus(target);
@@ -395,11 +398,14 @@ export class BoardScene implements Scene {
     // Arrows pointing down each path.
     for (const id of options) {
       const dir = this.spaces[id].pos.clone().sub(here.pos).setY(0).normalize();
-      const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.8, 4), new THREE.MeshBasicMaterial({ color: Palette.yellow }));
-      // Cone points up; tip it forward, then yaw toward the path.
-      arrow.rotation.order = 'YXZ';
-      arrow.rotation.set(Math.PI / 2, Math.atan2(dir.x, dir.z), 0);
-      arrow.position.copy(here.pos).addScaledVector(dir, 1.6).setY(here.pos.y + 0.9);
+      const arrow = new THREE.Group();
+      const body = makeBranchArrow();
+      // Lies along the path, tipped up toward the camera so it reads from above.
+      body.rotation.x = -Math.PI / 2 + 0.55;
+      arrow.add(body);
+      arrow.rotation.y = Math.atan2(dir.x, dir.z);
+      arrow.position.copy(here.pos).addScaledVector(dir, 1.7).setY(here.pos.y + SPACE_TOP + 0.45);
+      arrow.userData.base = arrow.position.clone();
       arrow.userData.dir = dir;
       this.scene.add(arrow);
       this.arrows.push(arrow);
@@ -421,7 +427,7 @@ export class BoardScene implements Scene {
             }
           });
         }
-        this.arrows.forEach((a, i) => a.scale.setScalar(i === pick ? 1.3 + Math.sin(this.t * 10) * 0.1 : 0.8));
+        this.arrows.forEach((a, i) => pulseArrow(a, i === pick, this.t));
         return c.pressed('a');
       });
     } else {
@@ -430,8 +436,11 @@ export class BoardScene implements Scene {
       const min = Math.min(...d);
       const best = options.map((_, i) => i).filter((i) => d[i] === min);
       pick = this.game.rng.pick(best);
-      this.arrows.forEach((a, i) => a.scale.setScalar(i === pick ? 1.3 : 0.8));
-      await this.tasks.sleep(0.7);
+      let cpuWait = 0;
+      await this.tasks.until((dt) => {
+        this.arrows.forEach((a, i) => pulseArrow(a, i === pick, this.t));
+        return (cpuWait += dt) > 0.7;
+      });
     }
     this.game.audio.play('confirm');
     this.hud.hideDialog();
@@ -605,14 +614,41 @@ export class BoardScene implements Scene {
     const candidates = this.spaces.filter((s) => s.starCandidate && s.id !== this.starSpace);
     const dest = this.game.rng.pick(candidates);
     this.starSpace = dest.id;
-    this.star.visible = true;
-    this.star.position.copy(dest.pos).setY(dest.pos.y + 2.2);
     const back = this.camFocus.clone();
+    // The old star twirls away, then the new one drops in once the camera is there.
+    if (this.star.visible) await this.hideStar();
     this.focus(dest.pos);
+    await this.tasks.sleep(first ? 0.2 : 0.6);
+    const rest = dest.pos.y + 2.2;
+    this.star.position.copy(dest.pos).setY(rest + 2.5);
+    this.star.scale.setScalar(0.01);
+    this.star.visible = true;
     this.game.audio.play('star');
+    void this.tasks.tween(
+      0.6,
+      (k) => {
+        this.star.scale.setScalar(Math.max(0.01, k));
+        this.star.position.y = rest + (1 - k) * 2.5;
+      },
+      easeOutBack,
+    );
     await this.say(first ? 'The first star appears here!' : 'The star moved here!', undefined, 1.6);
     this.focus(back);
     await this.tasks.sleep(0.4);
+  }
+
+  private async hideStar(): Promise<void> {
+    const from = this.star.position.clone();
+    await this.tasks.tween(
+      0.35,
+      (k) => {
+        this.star.scale.setScalar(Math.max(0.01, 1 - k));
+        this.star.position.y = from.y + k * 0.8;
+      },
+      easeIn,
+    );
+    this.star.visible = false;
+    this.star.scale.setScalar(1);
   }
 
   private async offerStar(p: BoardPlayer): Promise<void> {
@@ -1044,7 +1080,7 @@ export class BoardScene implements Scene {
   private async corkCannon(p: BoardPlayer): Promise<void> {
     const foe = await this.pickTarget(p, this.attackTargets(p, 'cork'), 'Who will you blast?');
     const ch = p.character;
-    ch.rotation.y = Math.atan2(foe.character.position.x - ch.position.x, foe.character.position.z - ch.position.z);
+    ch.faceToward(foe.character.position.x, foe.character.position.z);
     const cork = makeCork();
     const from = ch.position.clone().add(new THREE.Vector3(0, 1.6, 0));
     const to = foe.character.position.clone().add(new THREE.Vector3(0, 1.2, 0));
@@ -1199,8 +1235,7 @@ export class BoardScene implements Scene {
   }
 
   private face(p: BoardPlayer, at: THREE.Vector3): void {
-    const ch = p.character;
-    ch.rotation.y = Math.atan2(at.x - ch.position.x, at.z - ch.position.z);
+    p.character.faceToward(at.x, at.z);
   }
 
   /** Puts a prop over the user's head with a pop. */
@@ -1301,7 +1336,7 @@ export class BoardScene implements Scene {
     await this.say(`Something is whistling down toward ${foe.character.def.name}...`, undefined, 1);
     this.game.audio.play('whistle');
     foe.character.setExpression('surprised');
-    foe.character.rotation.y = 0;
+    foe.character.turnTo(0);
     const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.8, 32), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthWrite: false }));
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.copy(ground).setY(ground.y + 0.04);
@@ -1325,7 +1360,8 @@ export class BoardScene implements Scene {
     ch.scale.setScalar(1);
     await this.tasks.tween(0.3, (k) => anvil.position.lerpVectors(ground, ground.clone().add(new THREE.Vector3(1.4, 0, 0.6)), k), easeOut);
     void this.lower(anvil);
-    this.scene.remove(shadow);
+    const shade = shadow.material as THREE.MeshBasicMaterial;
+    void this.tasks.tween(0.25, (k) => (shade.opacity = 0.45 * (1 - k))).then(() => this.scene.remove(shadow));
     await hit;
     this.zoomTarget = 1;
   }
@@ -1427,7 +1463,7 @@ export class BoardScene implements Scene {
           const t = Math.min(1, Math.max(0, k * 1.6 - i * 0.12));
           m.position.lerpVectors(a, b, t);
           m.position.y += Math.sin(t * Math.PI) * 1.2;
-          m.material.opacity = t > 0 && t < 1 ? 0.9 : 0;
+          m.material.opacity = Math.sin(t * Math.PI) ** 0.5 * 0.9;
         });
       },
       linear,
@@ -1469,7 +1505,15 @@ export class BoardScene implements Scene {
       this.refreshHud();
       await this.say(`${foe.character.def.name} can't see straight! Their next roll only goes up to 5.`, undefined, 1.4);
     }
-    if (splat) this.scene.remove(splat);
+    if (splat) {
+      const s0 = splat;
+      const y0 = s0.position.y;
+      await this.tasks.tween(0.4, (k) => {
+        s0.position.y = y0 - k * 0.5;
+        s0.scale.set(Math.max(0.01, 1 - k * 0.6), Math.max(0.01, 1 - k), 1);
+      }, easeIn);
+      this.scene.remove(s0);
+    }
   }
 
   /** Gloom Spores: a cloud settles on a rival and poisons them for 3 turns. */
@@ -1603,12 +1647,32 @@ export class BoardScene implements Scene {
           bee.position.y += Math.sin(k * Math.PI) * 3;
           bee.position.x += Math.sin(k * 14 + phase) * 0.35 * (1 - k * 0.6);
           bee.position.z += Math.cos(k * 12 + phase) * 0.35 * (1 - k * 0.6);
+          // They crawl out of the hive rather than appearing full size.
+          bee.scale.setScalar(Math.max(0.01, 2.2 * Math.min(1, k * 6)));
           bee.lookAt(bee.position.clone().multiplyScalar(2).sub(prev));
         }
       },
       linear,
     );
-    for (const { bee } of swarm) this.scene.remove(bee);
+    // The swarm scatters and shrinks off into the sky rather than vanishing on the spot.
+    const away = swarm.map(({ bee, phase }) => ({ bee, from: bee.position.clone(), dir: new THREE.Vector3(Math.cos(phase * 2.3), 1.2, Math.sin(phase * 2.3)).normalize().multiplyScalar(5) }));
+    void this.tasks
+      .tween(
+        0.9,
+        (k) => {
+          for (const { bee, from, dir } of away) {
+            const prev = bee.position.clone();
+            bee.position.copy(from).addScaledVector(dir, k);
+            bee.position.y += Math.sin(k * 20) * 0.15;
+            bee.scale.setScalar(Math.max(0.01, 2.2 * (1 - k)));
+            bee.lookAt(bee.position.clone().multiplyScalar(2).sub(prev));
+          }
+        },
+        easeIn,
+      )
+      .then(() => {
+        for (const { bee } of swarm) this.scene.remove(bee);
+      });
     p.character.pose = 'idle';
     void this.lower(hive);
     for (const v of victims) {
@@ -1629,23 +1693,19 @@ export class BoardScene implements Scene {
   }
 
   private async bubbleShield(p: BoardPlayer): Promise<void> {
-    const view = this.statusViews[this.players.indexOf(p)];
     p.status.shield = true;
-    view.bubble.visible = true;
     this.focus(p.character.position);
     this.game.audio.play('pop');
-    await this.tasks.tween(0.4, (k) => view.bubble.scale.setScalar(Math.max(0.01, k)), easeOutBack);
+    await this.tasks.sleep(0.4);
     this.refreshHud();
     await this.say(`${p.character.def.name} is wrapped in a Bubble Shield. The next hit won't hurt!`, undefined, 1.4);
   }
 
   private async mirrorShell(p: BoardPlayer): Promise<void> {
-    const view = this.statusViews[this.players.indexOf(p)];
     p.status.mirror = true;
-    view.mirror.visible = true;
     this.focus(p.character.position);
     this.game.audio.play('star');
-    await this.tasks.tween(0.5, (k) => view.mirror.scale.setScalar(Math.max(0.01, 2.5 - k * 1.5)), easeOut);
+    await this.tasks.sleep(0.5);
     this.refreshHud();
     await this.say(`${p.character.def.name}'s Mirror Shell gleams. The next attack aimed at them bounces back!`, undefined, 1.5);
   }
@@ -1662,9 +1722,9 @@ export class BoardScene implements Scene {
     if (v.status.shield) {
       this.focus(ch.position);
       this.game.audio.play('pop');
-      await this.tasks.tween(0.3, (k) => view.bubble.scale.setScalar(1 + k * 0.6), easeOut);
+      await this.tasks.tween(0.3, (k) => (view.bubble.userData.boost = 1 + k * 0.35), easeOut);
       v.status.shield = false;
-      view.bubble.scale.setScalar(1);
+      view.bubble.userData.boost = 1;
       this.refreshHud();
       this.hud.popup('Blocked!', head, true);
       await this.say(`${ch.def.name}'s Bubble Shield soaks up the hit!`, undefined, 1.2);
@@ -1673,7 +1733,8 @@ export class BoardScene implements Scene {
     if (v.status.mirror && from && from !== v) {
       this.focus(ch.position);
       this.game.audio.play('star');
-      await this.tasks.tween(0.4, (k) => (view.mirror.rotation.y += k * 0.6), linear);
+      await this.tasks.tween(0.4, (k) => (view.mirror.userData.boost = 1 + Math.sin(k * Math.PI) * 0.3), linear);
+      view.mirror.userData.boost = 1;
       v.status.mirror = false;
       this.refreshHud();
       this.hud.popup('Reflected!', head, true);
@@ -1800,8 +1861,25 @@ export class BoardScene implements Scene {
     const loot = this.piles.filter((o) => o.spaceId === p.spaceId && o.owner !== seat);
     if (loot.length) {
       const total = loot.reduce((n, o) => n + o.amount, 0);
+      // The coins hop up into the player's hands instead of vanishing off the space.
+      const flying = loot.map((o) => this.pileViews[this.piles.indexOf(o)]);
+      this.pileViews = this.pileViews.filter((v) => !flying.includes(v));
       this.piles = this.piles.filter((o) => !loot.includes(o));
-      this.renderPiles();
+      for (const v of flying) v.label.remove();
+      const starts = flying.map((v) => v.mesh.position.clone());
+      const hands = p.character.position.clone().add(new THREE.Vector3(0, 1.3, 0));
+      this.game.audio.play('coin');
+      await this.tasks.tween(
+        0.35,
+        (k) =>
+          flying.forEach((v, i) => {
+            v.mesh.position.lerpVectors(starts[i], hands, k);
+            v.mesh.position.y += Math.sin(k * Math.PI) * 1.2;
+            v.mesh.scale.setScalar(Math.max(0.01, 1 - k * 0.7));
+          }),
+        easeIn,
+      );
+      for (const v of flying) v.remove();
       await this.changeCoins(p, total);
       p.character.pose = 'walk';
     }
@@ -1826,7 +1904,7 @@ export class BoardScene implements Scene {
       await this.say(`SNAP! ${p.character.def.name} stepped on ${owner}'s Snap Trap!`, undefined, 1.2);
     }
     const out = await this.hurt(p, trapDamage(trap));
-    counter.style.visibility = '';
+    if (counter.textContent !== '0') counter.style.visibility = '';
     p.character.pose = 'walk';
     return out;
   }
@@ -1849,6 +1927,7 @@ export class BoardScene implements Scene {
       label.el.title = `${this.players[pile.owner].character.def.name}'s spilled coins`;
       return {
         mesh,
+        label: label.el,
         move: (by) => {
           mesh.position.add(by);
           at.add(by);
@@ -2003,7 +2082,7 @@ export class BoardScene implements Scene {
   }
 
   private async results(): Promise<void> {
-    this.star.visible = false;
+    if (this.star.visible) void this.hideStar();
     this.focus(this.centroid());
     this.zoomTarget = 1.6;
     this.game.audio.play('boom');
@@ -2328,12 +2407,7 @@ export class BoardScene implements Scene {
       const st = p.status;
       v.root.position.copy(p.character.position);
       v.root.scale.copy(p.character.scale);
-      v.bubble.visible = st.shield;
-      v.mirror.visible = st.mirror;
-      v.spores.visible = st.poison > 0;
-      v.net.visible = st.stun;
-      v.dizzy.visible = st.dizzy;
-      animateStatus(v, this.t + i);
+      animateStatus(v, this.t + i, dt, { bubble: st.shield, mirror: st.mirror, spores: st.poison > 0, net: st.stun, dizzy: st.dizzy });
     });
 
     // Smooth follow camera.
@@ -2345,6 +2419,37 @@ export class BoardScene implements Scene {
     this.sun.position.copy(this.sun.target.position).add(SUN_OFFSET);
     this.hud.update();
   }
+}
+
+/** A fat glowing arrow for picking a path at a fork; one model, shared. */
+function makeBranchArrow(): THREE.Mesh {
+  return cachedModel('board:branch-arrow', () => {
+    const shape = (s: number) => {
+      const p = new THREE.Shape();
+      p.moveTo(0, 0.62 * s);
+      p.lineTo(0.5 * s, 0.08 * s);
+      p.lineTo(0.2 * s, 0.08 * s);
+      p.lineTo(0.2 * s, -0.5 * s);
+      p.lineTo(-0.2 * s, -0.5 * s);
+      p.lineTo(-0.2 * s, 0.08 * s);
+      p.lineTo(-0.5 * s, 0.08 * s);
+      p.closePath();
+      return p;
+    };
+    const ext = (s: number, depth: number) => new THREE.ExtrudeGeometry(shape(s), { depth, bevelEnabled: true, bevelSize: 0.04, bevelThickness: 0.04, bevelSegments: 3 });
+    return new Model()
+      .add(ext(1.18, 0.06), 0x2b2440, { at: [0, 0, -0.06], roughness: 0.6 })
+      .add(ext(1, 0.12), 0xffd23f, { roughness: 0.25, glow: 0.55 });
+  });
+}
+
+/** The highlighted arrow swells and nudges down its path; the others sit small and still. */
+function pulseArrow(a: THREE.Group, on: boolean, t: number): void {
+  const target = on ? 1.25 + Math.sin(t * 8) * 0.08 : 0.75;
+  a.scale.setScalar(a.scale.x + (target - a.scale.x) * 0.25);
+  const base = a.userData.base as THREE.Vector3;
+  const push = on ? (Math.sin(t * 8) * 0.5 + 0.5) * 0.25 : 0;
+  a.position.set(base.x + Math.sin(a.rotation.y) * push, base.y, base.z + Math.cos(a.rotation.y) * push);
 }
 
 /** Little HUD badges for whatever is affecting a player. */
