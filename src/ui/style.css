@@ -929,6 +929,17 @@ body {
   }
 }
 
+@keyframes stats-in {
+  from {
+    transform: translate(-50%, 40px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(-50%);
+    opacity: 1;
+  }
+}
+
 @keyframes banner-pop {
   from {
     transform: translate(-50%, -50%) scale(0.2);
@@ -1026,7 +1037,14 @@ body {
   transform: translateY(-8px) scale(1.06);
 }
 
+.end-card.leaving {
+  transition: transform 0.3s ease-in, opacity 0.3s ease-in;
+  transform: translateY(30px);
+  opacity: 0;
+}
+
 .end-stats {
+  animation: stats-in 0.45s cubic-bezier(0.3, 1.4, 0.6, 1) both;
   position: absolute;
   left: 50%;
   bottom: 16px;
