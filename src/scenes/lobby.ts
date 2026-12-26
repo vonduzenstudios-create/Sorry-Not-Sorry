@@ -33,6 +33,8 @@ export class LobbyScene implements Scene {
   private status = '';
   private t = 0;
   private done = false;
+  /** Guest: the host turned us away (room full, or the game already started). */
+  private refused = false;
 
   constructor(
     private role: 'host' | 'guest',
@@ -93,7 +95,8 @@ export class LobbyScene implements Scene {
 
   private addGuest(link: Link): void {
     if (this.done || this.links.length >= MAX_PLAYERS - 1) {
-      link.send({ t: 'full' });
+      // A game in progress can't take a new player: its seats are CPUs or friends already.
+      link.send({ t: 'full', started: this.done });
       window.setTimeout(() => link.close(), 500);
       return;
     }
@@ -148,7 +151,8 @@ export class LobbyScene implements Scene {
       this.links = [link];
       link.onMessage = (m) => this.guestMessage(link, m);
       link.onClose = () => {
-        if (!this.done) this.fail('The host closed the room.');
+        // The host hangs up right after turning us away; keep its reason on screen.
+        if (!this.done && !this.refused) this.fail('The host closed the room.');
       };
       this.game.audio.play('join');
       this.status = 'Connected! Waiting for the host to start...';
@@ -163,7 +167,8 @@ export class LobbyScene implements Scene {
       this.names = m.names as string[];
       this.render();
     } else if (m.t === 'full') {
-      this.fail('That room is full.');
+      this.refused = true;
+      this.fail(m.started ? 'That game has already started. Ask the host to open a new room.' : 'That room is full.');
     } else if (m.t === 'start') {
       this.names = m.names as string[];
       this.begin(m.seed as number, m.me as number, [link]);
