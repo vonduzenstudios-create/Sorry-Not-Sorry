@@ -62,8 +62,9 @@ import { spinRoulette } from '../minigames/roulette';
 import { MinigameRunner } from '../minigames/runner';
 import type { MinigameDef, MinigameKind, MinigameMode, MinigamePlayer, MinigameResult } from '../minigames/types';
 import { addLights, skyDome } from '../render/environment';
-import { css, Palette, PlayerColors } from '../render/palette';
+import { css, PlayerColors } from '../render/palette';
 import { makeCoin, makeStar } from '../render/props';
+import { cachedModel, Model } from '../render/model';
 import { glowSprite } from '../board/decor';
 import { EndingScene, type FinalPlayer } from './ending';
 
@@ -139,7 +140,7 @@ export class BoardScene implements Scene {
   private star!: THREE.Mesh;
   private starSpace = -1;
   private grudge = makeGrudge();
-  private arrows: THREE.Mesh[] = [];
+  private arrows: THREE.Group[] = [];
   private t = 0;
   private sun!: THREE.DirectionalLight;
   private alive = true;
@@ -308,6 +309,8 @@ export class BoardScene implements Scene {
       p.spaceId = nextId;
       steps--;
       counter.el.textContent = String(steps);
+      // Out of steps: the counter goes, so a "0" doesn't hang over shops and stars.
+      if (steps === 0) counter.el.style.visibility = 'hidden';
       this.game.audio.play('select');
       // Spilled coins and traps work on every space you pass, not just where you stop.
       if (await this.stepOn(p, counter.el)) {
@@ -395,11 +398,14 @@ export class BoardScene implements Scene {
     // Arrows pointing down each path.
     for (const id of options) {
       const dir = this.spaces[id].pos.clone().sub(here.pos).setY(0).normalize();
-      const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.8, 4), new THREE.MeshBasicMaterial({ color: Palette.yellow }));
-      // Cone points up; tip it forward, then yaw toward the path.
-      arrow.rotation.order = 'YXZ';
-      arrow.rotation.set(Math.PI / 2, Math.atan2(dir.x, dir.z), 0);
-      arrow.position.copy(here.pos).addScaledVector(dir, 1.6).setY(here.pos.y + 0.9);
+      const arrow = new THREE.Group();
+      const body = makeBranchArrow();
+      // Lies along the path, tipped up toward the camera so it reads from above.
+      body.rotation.x = -Math.PI / 2 + 0.55;
+      arrow.add(body);
+      arrow.rotation.y = Math.atan2(dir.x, dir.z);
+      arrow.position.copy(here.pos).addScaledVector(dir, 1.7).setY(here.pos.y + SPACE_TOP + 0.45);
+      arrow.userData.base = arrow.position.clone();
       arrow.userData.dir = dir;
       this.scene.add(arrow);
       this.arrows.push(arrow);
@@ -421,7 +427,7 @@ export class BoardScene implements Scene {
             }
           });
         }
-        this.arrows.forEach((a, i) => a.scale.setScalar(i === pick ? 1.3 + Math.sin(this.t * 10) * 0.1 : 0.8));
+        this.arrows.forEach((a, i) => pulseArrow(a, i === pick, this.t));
         return c.pressed('a');
       });
     } else {
@@ -430,8 +436,11 @@ export class BoardScene implements Scene {
       const min = Math.min(...d);
       const best = options.map((_, i) => i).filter((i) => d[i] === min);
       pick = this.game.rng.pick(best);
-      this.arrows.forEach((a, i) => a.scale.setScalar(i === pick ? 1.3 : 0.8));
-      await this.tasks.sleep(0.7);
+      let cpuWait = 0;
+      await this.tasks.until((dt) => {
+        this.arrows.forEach((a, i) => pulseArrow(a, i === pick, this.t));
+        return (cpuWait += dt) > 0.7;
+      });
     }
     this.game.audio.play('confirm');
     this.hud.hideDialog();
@@ -1895,7 +1904,7 @@ export class BoardScene implements Scene {
       await this.say(`SNAP! ${p.character.def.name} stepped on ${owner}'s Snap Trap!`, undefined, 1.2);
     }
     const out = await this.hurt(p, trapDamage(trap));
-    counter.style.visibility = '';
+    if (counter.textContent !== '0') counter.style.visibility = '';
     p.character.pose = 'walk';
     return out;
   }
@@ -2410,6 +2419,37 @@ export class BoardScene implements Scene {
     this.sun.position.copy(this.sun.target.position).add(SUN_OFFSET);
     this.hud.update();
   }
+}
+
+/** A fat glowing arrow for picking a path at a fork; one model, shared. */
+function makeBranchArrow(): THREE.Mesh {
+  return cachedModel('board:branch-arrow', () => {
+    const shape = (s: number) => {
+      const p = new THREE.Shape();
+      p.moveTo(0, 0.62 * s);
+      p.lineTo(0.5 * s, 0.08 * s);
+      p.lineTo(0.2 * s, 0.08 * s);
+      p.lineTo(0.2 * s, -0.5 * s);
+      p.lineTo(-0.2 * s, -0.5 * s);
+      p.lineTo(-0.2 * s, 0.08 * s);
+      p.lineTo(-0.5 * s, 0.08 * s);
+      p.closePath();
+      return p;
+    };
+    const ext = (s: number, depth: number) => new THREE.ExtrudeGeometry(shape(s), { depth, bevelEnabled: true, bevelSize: 0.04, bevelThickness: 0.04, bevelSegments: 3 });
+    return new Model()
+      .add(ext(1.18, 0.06), 0x2b2440, { at: [0, 0, -0.06], roughness: 0.6 })
+      .add(ext(1, 0.12), 0xffd23f, { roughness: 0.25, glow: 0.55 });
+  });
+}
+
+/** The highlighted arrow swells and nudges down its path; the others sit small and still. */
+function pulseArrow(a: THREE.Group, on: boolean, t: number): void {
+  const target = on ? 1.25 + Math.sin(t * 8) * 0.08 : 0.75;
+  a.scale.setScalar(a.scale.x + (target - a.scale.x) * 0.25);
+  const base = a.userData.base as THREE.Vector3;
+  const push = on ? (Math.sin(t * 8) * 0.5 + 0.5) * 0.25 : 0;
+  a.position.set(base.x + Math.sin(a.rotation.y) * push, base.y, base.z + Math.cos(a.rotation.y) * push);
 }
 
 /** Little HUD badges for whatever is affecting a player. */
