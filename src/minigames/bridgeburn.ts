@@ -129,7 +129,7 @@ class BridgeBurn extends Minigame {
     p.data.fallT = -1;
     p.data.vy = 0;
     p.data.air = false;
-    p.data.react = this.game.rng.range(0.25, 0.55);
+    p.data.react = this.game.rng.range(0.2, 0.48);
     // Looks only: they pop back in at the start with a puff instead of blinking there.
     p.data.pop = 0;
     this.embers?.burst(p.character.position.clone().setY(0.4), [0xfff0d0, 0xffc060], 14, { speed: 2.4, up: 2.5, life: 0.5, size: 0.06, spread: 0.3 });
