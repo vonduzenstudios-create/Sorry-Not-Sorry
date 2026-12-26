@@ -43,8 +43,8 @@ const NODES: Node[] = [
   ['b5', -8.5, 14.2, DEEP, 'B*'], ['clam', -5, 15.2, DEEP, 'I'], ['b6', -1.5, 14.6, DEEP, 'B'], ['b7', 2, 16.4, DEEP, 'R'], ['low2', 2, 12.7, DEEP, 'H'],
   ['b8', 5.5, 14.7, DEEP, 'B'], ['b9', 9.1, 16.1, DEEP, 'B'], ['b10', 12.7, 15.7, DEEP, 'V'], ['b11', 16, 14.1, DEEP, 'B'], ['b12', 19.4, 15.6, DEEP, 'T'],
   ['low3', 19.6, 11.8, DEEP, 'H'], ['b13', 22.9, 13.7, DEEP, 'B*'],
-  // The castle courtyard, behind a lock
-  ['q1', 6.3, 11.2, DEEP, 'I'], ['q2', 9.7, 10.1, DEEP, 'B*'], ['q3', 13.1, 11, DEEP, 'B'],
+  // The castle courtyard, behind a lock (no star here: without a key it could sit out of reach for good)
+  ['q1', 6.3, 11.2, DEEP, 'I'], ['q2', 9.7, 10.1, DEEP, 'B'], ['q3', 13.1, 11, DEEP, 'B'],
   // Up the east climb to the terrace
   ['e1', 25.7, 11.2, -5, 'R'], ['e2', 26.5, 7.6, -3, 'B'], ['e3', 25.8, 3.4, -1.2, 'B'],
 ];

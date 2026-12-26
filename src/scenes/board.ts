@@ -432,7 +432,7 @@ export class BoardScene implements Scene {
       });
     } else {
       // CPUs head for the star when one path is clearly closer.
-      const d = options.map((id) => (this.starSpace >= 0 ? distance(this.spaces, id, this.starSpace) : 0));
+      const d = options.map((id) => (this.starSpace >= 0 ? distance(this.spaces, id, this.starSpace, hasKey) : 0));
       const min = Math.min(...d);
       const best = options.map((_, i) => i).filter((i) => d[i] === min);
       pick = this.game.rng.pick(best);

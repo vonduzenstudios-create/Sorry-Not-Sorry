@@ -47,7 +47,8 @@ export function coveLayout(): CoveLayout {
     .node('portNorth', [-17, 2.4], 'B')
     .node('portWest', [-25.8, 7.4], 'B');
   // Treasure atoll in the middle of the lagoon.
-  b.node('atollNorth', [-0.8, 0.2], 'I').node('atollWest', [-1.6, 4], 'B*').node('atollEast', [4.8, 4.2], 'H');
+  // No star on the atoll: at high tide nobody can get onto it.
+  b.node('atollNorth', [-0.8, 0.2], 'I').node('atollWest', [-1.6, 4], 'B').node('atollEast', [4.8, 4.2], 'H');
   // Cannon Key in the east, built around the fort.
   b.node('keyWest', [12.2, 3.2], 'B').node('keySouth', [13, 9.8], 'B').node('keyEast', [25.4, 7.4], 'B').node('keyNorth', [24, -1.6], 'B');
   // Skull Island across the north: a low shore road and a climb over the top.
@@ -68,12 +69,12 @@ export function coveLayout(): CoveLayout {
   b.link('keyWest', 'keySouth', [[11.6, 6.6]], 'I');
   b.link('keySouth', 'keyEast', [[19, 12.4]], 'B R B* H');
   b.link('keyEast', 'keyNorth', [[26, 2.6]], 'T B');
-  b.link('keyNorth', 'keyWest', [[18.6, -3]], 'R B* H B');
+  b.link('keyNorth', 'keyWest', [[19.4, -4.1], [14.6, -2.9]], 'R B* H B');
   // Through the fort's own courtyard, for anyone holding a key.
   b.link('keyEast', 'keyWest', [[22.6, 4.9], [18.8, 4.6], [15, 4.2]], 'I B I B', { gate: true });
 
   b.link('skullEast', 'skullShore', [[5, -11.6]], 'R H B');
-  b.link('skullShore', 'skullWest', [[-7, -11.4]], 'P B R');
+  b.link('skullShore', 'skullWest', [[-7, -11.4]], 'P B* R');
   b.link('skullWest', 'skullEast', [[-15.6, -15.6, 1.1], [-9.5, -19, 2.3], [-2, -19.6, 2.5], [5, -18.8, 2.2], [10.2, -15.4, 0.9]], 'B T B V B* I B R');
   const ropes: number[] = [];
   b.link('skullWest', 'rockNorth', [[-18, -11]], 'B R', { ids: ropes });
