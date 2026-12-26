@@ -9,6 +9,7 @@ import { clock, kitMesh, many, plain, Tone, tube, turned, V, type Spot } from '.
 import { DOORS, HUES, planSpaces, ROOMS, roomOf, setDoors, spaceId, type Hue } from './manorPlan';
 import { bat, cat, crypt, fence, fountain, gates, graveGeo, lampPost, lilyGeo, pumpkinGeo, resident, rowboat, scarecrow, signpost, vineGeo, well } from './manorProps';
 import { buildInterior, type Interior } from './manorRooms';
+import { easeOutBack } from '../core/tasks';
 import type { BoardContext, BoardDef, BoardRules, Space } from './types';
 import { buildSpaces } from './view';
 
@@ -35,6 +36,10 @@ interface World {
   doors(from: Hue, to: Hue, slide: number): void;
   hue(hue: Hue): void;
   haunt(room: number): void;
+  /** Lets the haunted room's floor fade while the Lodger is between rooms. */
+  leave(): void;
+  /** Where the Lodger hovers in a room. */
+  spot(room: number): THREE.Vector3;
   lodger: THREE.Group;
   clockAt: THREE.Vector3;
 }
@@ -395,6 +400,7 @@ function buildWorld(scene: THREE.Scene, spaces: Space[]): World {
   });
 
   let haunted = -1;
+  let shown = false;
   const camSun = scene.children.find((o): o is THREE.DirectionalLight => o instanceof THREE.DirectionalLight && o !== moon);
   const lampColor = new THREE.Color();
   let last = 0;
@@ -420,19 +426,21 @@ function buildWorld(scene: THREE.Scene, spaces: Space[]): World {
       studs.forEach((m, i) => (m.visible = open[i] > 0.6));
     },
     hue(hue) {
-      gems.forEach(({ g, halo }, i) => {
-        (g.material as THREE.MeshStandardMaterial).emissiveIntensity = i === hue ? 2.6 : 0.04;
-        halo.material.opacity = i === hue ? 0.4 : 0;
-        g.userData.lit = i === hue;
-      });
+      // update() eases each gem's glow toward this.
+      gems.forEach(({ g }, i) => (g.userData.lit = i === hue));
     },
     haunt(room) {
       haunted = room;
+      shown = room >= 0;
       if (room < 0) return;
       const [x0, z0, x1, z1] = ROOMS[room].box;
       inside.carpet.uniforms.uHaunt.value.set((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2, (z1 - z0) / 2);
-      lodger.position.set(LODGER_SPOT[room][0], 0.3, LODGER_SPOT[room][1]);
+      lodger.position.copy(world.spot(room));
     },
+    leave() {
+      haunted = -1;
+    },
+    spot: (room) => V(LODGER_SPOT[room][0], 0.3, LODGER_SPOT[room][1]),
     update(t) {
       const dt = Math.min(0.1, Math.max(0, t - last));
       last = t;
@@ -441,7 +449,7 @@ function buildWorld(scene: THREE.Scene, spaces: Space[]): World {
       for (const o of [lodger, ...ghosts.map((g) => g.o)]) for (const a of o.userData.arms as THREE.Object3D[]) a.rotation.z = (a.userData.side as number) * (Math.sin(t * 2.2 + o.position.x) * 0.22 - 0.05);
       const u = inside.carpet.uniforms.uHaunted;
       u.value += ((haunted >= 0 ? 1 : 0) - u.value) * Math.min(1, dt * 2);
-      lodger.visible = haunted >= 0;
+      lodger.visible = shown;
       if (!lodger.userData.busy) lodger.position.y = 0.35 + Math.sin(t * 1.3) * 0.15;
       chill.position.copy(lodger.position).add(V(0, 2.2, 0.8));
       chill.intensity = haunted >= 0 ? 20 + Math.sin(t * 3) * 3 : 0;
@@ -452,7 +460,13 @@ function buildWorld(scene: THREE.Scene, spaces: Space[]): World {
         w.w.position.set(w.x + Math.sin(t * 0.5 + w.p) * 1.2, w.y + Math.sin(t * 1.3 + w.p) * 0.5, w.z + Math.cos(t * 0.4 + w.p) * 1.2);
         w.w.material.opacity = 0.5 + Math.sin(t * 3 + w.p) * 0.3;
       }
-      gems.forEach(({ g }, i) => (g.rotation.y = g.userData.lit ? t * 1.6 : i));
+      gems.forEach(({ g, halo }, i) => {
+        g.rotation.y = g.userData.lit ? t * 1.6 : i;
+        const m = g.material as THREE.MeshStandardMaterial;
+        const ease = Math.min(1, dt * 3);
+        m.emissiveIntensity += ((g.userData.lit ? 2.6 : 0.04) - m.emissiveIntensity) * ease;
+        halo.material.opacity += ((g.userData.lit ? 0.4 : 0) - halo.material.opacity) * ease;
+      });
       for (const d of inside.secrets) for (const g of d.gems) g.rotation.y = t * 0.8;
       crow.head.rotation.y = Math.sin(t * 0.35) * 0.9;
       tomb.door.rotation.y = -0.5 - Math.sin(t * 0.4) * 0.35;
@@ -552,6 +566,38 @@ function manorRules(ctx: BoardContext, world: World): BoardRules {
     return d;
   };
 
+  /** The Lodger rises out of the floor the first time, and drifts over the walls after that. */
+  const moveLodger = async (before: number, room: number) => {
+    const ghost = world.lodger;
+    const to = world.spot(room);
+    ghost.userData.busy = true;
+    if (before < 0) {
+      world.haunt(room);
+      const size = ghost.scale.x;
+      ctx.focus(to);
+      ctx.sound('pop');
+      await ctx.tween(1, (k) => {
+        ghost.scale.setScalar(size * Math.max(0.01, k));
+        ghost.position.y = to.y - 1.6 * (1 - k);
+      }, easeOutBack);
+    } else {
+      world.leave();
+      const from = ghost.position.clone();
+      const at = new THREE.Vector3();
+      ctx.focus(from);
+      ctx.sound('pop');
+      await ctx.tween(1.3 + from.distanceTo(to) / 18, (k) => {
+        at.lerpVectors(from, to, k);
+        at.y += Math.sin(k * Math.PI) * 3.2;
+        ghost.position.copy(at);
+        ghost.rotation.y = Math.sin(k * Math.PI) * 0.5;
+        ctx.focus(at);
+      });
+      world.haunt(room);
+    }
+    ghost.userData.busy = false;
+  };
+
   return {
     save: () => ({ ...s }),
     load(state) {
@@ -563,10 +609,9 @@ function manorRules(ctx: BoardContext, world: World): BoardRules {
       if (turn > 1 && (turn - 1) % STRIKE_EVERY === 0) await strike(`The great clock strikes! The ${HUES[following(s.hue)].name} doors grind open.`);
       if (turn < 2) return;
       const room = ctx.rng.pick(HAUNTS.filter((r) => r !== s.haunt));
+      const before = s.haunt;
       s.haunt = room;
-      world.haunt(room);
-      ctx.focus(world.lodger.position);
-      ctx.sound('pop');
+      await moveLodger(before, room);
       await ctx.say(`The Lodger is haunting the ${ROOMS[room].name}. Don't stop there!`, 2);
     },
 
