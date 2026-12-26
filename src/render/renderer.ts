@@ -52,6 +52,7 @@ export class Renderer {
     }
     this.applyTier();
     window.addEventListener('resize', () => this.resize());
+    if (new URLSearchParams(location.search).get('fps')) this.startMeter();
   }
 
   get quality(): string {
@@ -132,7 +133,35 @@ export class Renderer {
     this.applyTier();
   }
 
+  /** `?fps=1`: a corner readout of frame rate, quality tier and GPU load, for checking real hardware. */
+  private meter: { el: HTMLDivElement; frames: number; since: number } | null = null;
+
+  private startMeter(): void {
+    const el = document.createElement('div');
+    el.style.cssText =
+      'position:fixed;left:6px;bottom:6px;z-index:99;padding:3px 8px;border-radius:6px;background:rgba(0,0,0,.6);color:#fff;font:12px/1.3 monospace;pointer-events:none;white-space:pre';
+    document.body.appendChild(el);
+    this.meter = { el, frames: 0, since: performance.now() };
+    this.three.info.autoReset = false;
+  }
+
+  private tickMeter(): void {
+    const m = this.meter!;
+    m.frames++;
+    const now = performance.now();
+    if (now - m.since >= 500) {
+      const info = this.three.info;
+      const fps = (m.frames * 1000) / (now - m.since);
+      const tris = info.render.triangles / m.frames / 1e6;
+      m.el.textContent = `${fps.toFixed(0)} fps  ${this.quality}  ${Math.round(info.render.calls / m.frames)} draws  ${tris.toFixed(2)}M tris  ${info.memory.geometries} geo  ${info.memory.textures} tex`;
+      m.frames = 0;
+      m.since = now;
+      info.reset();
+    }
+  }
+
   render(): void {
+    if (this.meter) this.tickMeter();
     this.watchPace();
     if (this.post) this.post.render(this.three, this.scene, this.camera);
     else this.three.render(this.scene, this.camera);
