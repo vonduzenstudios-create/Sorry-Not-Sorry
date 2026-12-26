@@ -18,6 +18,7 @@ const game = new Game(canvas, ui);
 // `?debug=minigame&id=<id>` loops a single minigame, `?debug=ending` shows
 // the results with made-up numbers. `&turns=N` and `&board=western|space`
 // tweak a debug board game, `?debug=model&id=rex` is a turntable; `&cast=wisp,bolt` picks who plays in any of them.
+// `?fps=1` (any screen) shows frame rate, quality tier, draw calls and triangles in a corner.
 const params = new URLSearchParams(location.search);
 const debug = params.get('debug');
 if (debug === 'board') {
