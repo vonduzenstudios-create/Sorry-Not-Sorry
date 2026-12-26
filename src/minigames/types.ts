@@ -129,4 +129,21 @@ export abstract class Minigame {
   get alive(): MinigamePlayer[] {
     return this.players.filter((p) => p.alive);
   }
+
+  /**
+   * Online desync check: where everyone stands and who is still in. Peers
+   * that drift apart mid-game show it here, long before the host's winners
+   * would quietly overrule what a guest saw.
+   */
+  digest(): number {
+    let h = Math.round(this.t * 60) ^ ((this.winners?.length ?? -1) << 20);
+    const mix = (n: number) => (h = Math.imul(h ^ n, 16777619));
+    for (const p of this.players) {
+      const at = p.character.position;
+      mix(Math.round(at.x * 100));
+      mix(Math.round(at.z * 100));
+      mix(+p.alive);
+    }
+    return h >>> 0;
+  }
 }

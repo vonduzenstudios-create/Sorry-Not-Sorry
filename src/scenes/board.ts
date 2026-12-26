@@ -173,6 +173,34 @@ export class BoardScene implements Scene {
   enter(game: Game): void {
     this.game = game;
     this.board = (BOARDS[game.session.boardId] ?? BOARDS.pirate)();
+    // A whole board takes seconds to build: say so before the page stalls.
+    game.net?.busy();
+    this.curtain = game.ui.add(
+      'mg-overlay mg-curtain board-curtain',
+      `<div class="mgc-stripes"></div>
+       <div class="mgc-card">
+         <div class="mgc-kind">${game.session.turns} turns</div>
+         <div class="mgc-name">${this.board.name}</div>
+         <div class="mgc-loading">Setting up the board<span class="mgc-dots"><i></i><i></i><i></i></span></div>
+       </div>`,
+    );
+  }
+
+  /** Covers the screen while the board is built; null once it has lifted. */
+  private curtain: HTMLDivElement | null = null;
+  /** Seconds the curtain has been up before the build starts. */
+  private curtainUp = 0;
+  private built = false;
+  /** Built, waiting for the board's shaders before anything moves. */
+  private preparing = false;
+
+  /**
+   * Builds the board once the curtain is on screen. Runs inside a game step,
+   * so online every peer builds on the same frame; steps then hold (as for a
+   * minigame) until this peer's shaders are ready.
+   */
+  private build(): void {
+    const game = this.game;
     this.spaces = this.board.spaces;
     this.adj = neighbors(this.spaces);
 
@@ -228,15 +256,34 @@ export class BoardScene implements Scene {
     this.camTarget.copy(view?.at ?? new THREE.Vector3(0, 0, 2));
     this.zoom = this.zoomTarget = view?.zoom ?? 2.6;
     this.camFocus.copy(this.camTarget);
-    game.renderer.setView(this.scene, this.camera);
     game.audio.playSong(this.board.song);
 
     void this.run().catch((e) => {
       if (this.alive) throw e;
     });
+
+    game.holdSteps(true);
+    this.preparing = true;
+    void game.renderer
+      .prepare(this.scene, this.camera)
+      .catch(() => {})
+      .then(() => {
+        if (!this.alive) return;
+        // Shown only now: drawing it earlier would compile every shader at once and stall.
+        game.renderer.setView(this.scene, this.camera);
+        this.preparing = false;
+        game.holdSteps(false);
+        const curtain = this.curtain;
+        this.curtain = null;
+        if (!curtain) return;
+        curtain.classList.add('lifting');
+        curtain.style.opacity = '0';
+        window.setTimeout(() => curtain.remove(), 400);
+      });
   }
 
   exit(): void {
+    if (this.alive && this.curtain) this.game.holdSteps(false);
     this.alive = false;
     this.tasks.clear();
     this.game.audio.stopSong();
@@ -432,7 +479,7 @@ export class BoardScene implements Scene {
       });
     } else {
       // CPUs head for the star when one path is clearly closer.
-      const d = options.map((id) => (this.starSpace >= 0 ? distance(this.spaces, id, this.starSpace) : 0));
+      const d = options.map((id) => (this.starSpace >= 0 ? distance(this.spaces, id, this.starSpace, hasKey) : 0));
       const min = Math.min(...d);
       const best = options.map((_, i) => i).filter((i) => d[i] === min);
       pick = this.game.rng.pick(best);
@@ -2169,6 +2216,7 @@ export class BoardScene implements Scene {
 
   digest(): number {
     let h = this.turn * 31 + this.active + this.starSpace * 7 + (this.runner?.active ? 1000 : 0);
+    if (this.runner?.active) h = Math.imul(h, 16777619) ^ this.runner.digest();
     for (const p of this.players) {
       const st = p.status;
       h = Math.imul(h, 16777619) ^ (p.spaceId * 997 + p.coins * 31 + p.stars + p.hp * 7919);
@@ -2369,6 +2417,16 @@ export class BoardScene implements Scene {
   }
 
   update(dt: number): void {
+    if (!this.built) {
+      this.curtainUp += Math.max(0, dt);
+      if (this.curtain) this.curtain.style.opacity = String(Math.min(1, this.curtainUp / 0.2));
+      // Long enough for the cover to be painted before the build blocks the page.
+      if (this.curtainUp < 0.3) return;
+      this.built = true;
+      this.build();
+    }
+    // Offline nothing holds the steps, so the turn flow waits here instead.
+    if (this.preparing) return;
     if (this.runner.active) {
       this.runner.update(dt);
       return;

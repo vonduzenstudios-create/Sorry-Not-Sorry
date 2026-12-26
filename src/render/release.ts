@@ -22,15 +22,29 @@ export function keep<T extends THREE.BufferGeometry>(geo: T): T {
  */
 export function releaseScene(renderer: THREE.WebGLRenderer, scene: THREE.Scene, opts: { keepMaterials?: boolean } = {}): void {
   const textures = new Set<THREE.Texture>();
+  const take = (v: unknown) => {
+    if (v instanceof THREE.Texture && !(v as THREE.Texture & { isRenderTargetTexture?: boolean }).isRenderTargetTexture) textures.add(v);
+  };
   scene.traverse((o) => {
-    if (!(o instanceof THREE.Mesh)) return;
-    if (!kept.has(o.geometry)) o.geometry.dispose();
-    for (const m of [o.material].flat()) {
-      if (opts.keepMaterials) {
-        for (const v of Object.values(m)) if (v instanceof THREE.Texture && !(v as THREE.Texture & { isRenderTargetTexture?: boolean }).isRenderTargetTexture) textures.add(v);
-      } else m.dispose();
+    // Every sun casting shadows owns a shadow map (64 MB at 4096 square); a
+    // scene that is never drawn again would otherwise keep it on the GPU.
+    const shadow = (o as THREE.Object3D & { shadow?: THREE.LightShadow }).shadow;
+    if (shadow?.map) shadow.dispose();
+    // Meshes, instanced meshes, points, lines and sprites all carry geometry and materials.
+    const drawn = o as THREE.Object3D & { geometry?: THREE.BufferGeometry; material?: THREE.Material | THREE.Material[] };
+    if (drawn.geometry instanceof THREE.BufferGeometry && !kept.has(drawn.geometry)) drawn.geometry.dispose();
+    if (!drawn.material) return;
+    for (const m of [drawn.material].flat()) {
+      // Disposing a material leaves its textures behind, so they are always gathered.
+      for (const v of Object.values(m)) take(v);
+      const uniforms = (m as THREE.ShaderMaterial).uniforms;
+      if (uniforms) for (const u of Object.values(uniforms)) take(u?.value);
+      if (!opts.keepMaterials) m.dispose();
     }
   });
+  if (scene.background instanceof THREE.Texture && !scene.background.isRenderTargetTexture) textures.add(scene.background);
+  // The sky light comes from the shared environment cache; never free it here.
+  if (scene.environment) textures.delete(scene.environment);
   for (const t of textures) t.dispose();
   // three.js uploads a geometry at most once per frame number, and a shadow
   // pass shares its number with the start of the next render. Freed geometry
