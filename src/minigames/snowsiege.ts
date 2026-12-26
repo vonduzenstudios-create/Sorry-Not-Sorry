@@ -98,8 +98,9 @@ class SnowballSiege extends Minigame {
     this.reticle.position.y = RETICLE_Y;
     this.scene.add(this.reticle);
 
-    this.camera.position.set(0, 17, 14.5);
-    this.camera.lookAt(0, 0, -0.4);
+    // High enough to keep the thrower on the fort and the start line (under the score pill) both in view.
+    this.camera.position.set(0, 19.5, 15.5);
+    this.camera.lookAt(0, 0, 0.2);
     this.board = scorePanel(this.overlay);
     this.renderScore();
   }

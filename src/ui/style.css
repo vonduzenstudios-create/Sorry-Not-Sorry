@@ -682,6 +682,44 @@ body {
   font-size: 17px;
 }
 
+/* Short windows (small laptops, a browser with toolbars): tighter text so the card never cuts off its last line. */
+@media (max-height: 680px) {
+  .mg-preview {
+    padding: 10px 16px;
+    gap: 8px;
+  }
+  .mg-preview .mg-card {
+    padding: 8px 18px;
+    max-height: 56vh;
+    width: min(640px, calc(100% - 32px));
+  }
+  .mg-preview .mg-kind {
+    font-size: 12px;
+  }
+  .mg-preview .mg-name {
+    font-size: clamp(22px, 5.4vh, 34px);
+    margin: 2px 0 4px;
+  }
+  .mg-preview .mg-teams {
+    font-size: 16px;
+    margin-bottom: 4px;
+  }
+  .mg-preview .mg-rules {
+    font-size: clamp(13px, 2.7vh, 16px);
+    margin-bottom: 4px;
+  }
+  .mg-preview .mg-controls {
+    font-size: 13px;
+    margin-bottom: 6px;
+  }
+  .mg-preview .mg-start {
+    font-size: 14px;
+  }
+  .mg-preview .mg-pads {
+    height: clamp(190px, 38vh, 260px);
+  }
+}
+
 .mg-pads {
   width: min(1100px, 100%);
   height: clamp(220px, 40vh, 330px);
@@ -1114,10 +1152,20 @@ body {
 
 /* ---------- Online ---------- */
 
+/* Middle of the setup menu: 28% down, but never so high that it covers the title on a short window. */
+.setup-menu,
+.setup-about {
+  --setup-mid: max(28%, calc(5vh + clamp(26px, 5vw, 56px) * 1.25 + 104px));
+}
+
+.setup-menu {
+  top: var(--setup-mid);
+}
+
 .setup-about {
   position: absolute;
   left: 50%;
-  top: calc(28% + 112px);
+  top: calc(var(--setup-mid) + 112px);
   transform: translateX(-50%);
   width: min(460px, calc(100% - 32px));
   padding: 10px 16px;
