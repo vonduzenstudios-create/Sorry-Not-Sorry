@@ -161,7 +161,7 @@ class StationView {
 
   /** Marks the modules that turn when the next round starts. */
   warn(which: readonly number[]): void {
-    this.arrows.forEach((a, m) => (a.visible = which.includes(m)));
+    this.arrows.forEach((a, m) => (a.userData.on = which.includes(m)));
   }
 
   /** Warm key, cool fill from the planet, and colored light from the landmarks. */
@@ -247,7 +247,18 @@ class StationView {
       const arrows = turnArrows();
       this.modules[m].add(copies(pad('deck'), items), kit.mesh(), arrows);
       this.arrows.push(arrows);
-      this.anims.push((t) => (arrows.rotation.y = -t * 0.9));
+      let last = 0;
+      arrows.userData.size = 0;
+      this.anims.push((t) => {
+        arrows.rotation.y = -t * 0.9;
+        // Arrows spread out from the middle when lit and shrink away when not.
+        const dt = Math.min(0.1, Math.max(0, t - last));
+        last = t;
+        const size = (arrows.userData.size as number) + ((arrows.userData.on ? 1 : 0) - (arrows.userData.size as number)) * Math.min(1, dt * 4);
+        arrows.userData.size = size;
+        arrows.scale.setScalar(Math.max(0.01, size));
+        arrows.visible = size > 0.02;
+      });
     });
 
     const rides = new Set(lanes.flat(2));
@@ -464,17 +475,20 @@ class StationView {
       } else if (p >= 52 && p < 60) y = 999;
       else if (p >= 60) {
         y = 1.5 * (70 - p) ** 2;
-        burn = 0.75;
+        // Throttles down over the last moments before touchdown.
+        burn = 0.75 * Math.min(1, (70 - p) / 1.2);
       }
       const shake = burn > 0 && y < 2 ? Math.sin(t * 70) * 0.03 : 0;
       ship.group.position.set(at.x + shake, at.y + 0.3 + y, at.z);
       ship.group.visible = y < 400;
       ship.flame.visible = burn > 0;
-      ship.flame.scale.setScalar(0.3 + burn * 0.8 + Math.sin(t * 45) * 0.08);
+      ship.flame.scale.setScalar((0.3 + burn * 0.8 + Math.sin(t * 45) * 0.08) * Math.min(1, burn * 4));
       fire.intensity = burn * 120 * Math.max(0, 1 - y / 30) * (0.9 + Math.sin(t * 37) * 0.1);
+      // Exhaust billows while the engines fire near the pad, then thins away.
+      const thick = Math.max(0, Math.min(1, (p - 40) / 1.5, (49 - p) / 4)) + Math.max(0, Math.min(1, (p - 66) / 1.5)) + (t > 60 ? Math.max(0, 1 - p / 5) : 0);
       for (const s of smokes) {
-        s.group.visible = burn > 0 && y < 10;
-        s.update(t);
+        s.group.visible = thick > 0;
+        s.update(t, Math.min(1, thick));
       }
       // Pad lights race round a launch and blink lazily the rest of the time.
       const busy = p >= 36 && (p < 46 || p >= 62);

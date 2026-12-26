@@ -13,6 +13,10 @@ const ROCK_R = 0.85;
 const ROCK_SPEED = 10;
 const RUNNER_SPEED = 5.5;
 const RUNNER_Z = 8;
+/** Runners can't hide past the outer lanes: a boulder there still reaches the fence. */
+const RUN_X = 5;
+/** Chance a CPU runner notices a boulder late. */
+const LATE = 0.12;
 
 /** Height of the ground at z: a ramp down to a flat run-out. */
 function groundY(z: number): number {
@@ -23,6 +27,8 @@ function groundY(z: number): number {
 interface Rock {
   mesh: THREE.Mesh;
   lane: number;
+  /** Per runner seat: how far down the slope a CPU runner first sees this rock. */
+  notice: Map<number, number>;
 }
 
 /**
@@ -40,6 +46,9 @@ class RollingRock extends Minigame {
   private made = 0;
   private puff = 0;
   private latch = 0;
+  /** Seconds of play; boulders roll faster as it goes. */
+  private clock = 0;
+  private speed = ROCK_SPEED;
 
   private get solo(): MinigamePlayer {
     return this.players.find((p) => p.team === 0)!;
@@ -80,7 +89,11 @@ class RollingRock extends Minigame {
     mesh.scale.setScalar(ROCK_R);
     mesh.position.set(LANES[this.lane], groundY(TOP_Z + 0.5) + ROCK_R, TOP_Z + 0.5);
     this.scene.add(mesh);
-    this.rocks.push({ mesh, lane: this.lane });
+    // CPU runners usually spot a boulder halfway down, but now and then far too late.
+    const rng = this.game.rng;
+    const notice = new Map<number, number>();
+    for (const p of this.runners) notice.set(p.seat, rng.next() < LATE ? RUNNER_Z - 4.4 + rng.next() * 1.6 : -4 - (p.seat % 3) * 2);
+    this.rocks.push({ mesh, lane: this.lane, notice });
     this.cooldown = 0.85;
     this.game.audio.play('boom');
   }
@@ -129,23 +142,48 @@ class RollingRock extends Minigame {
     p.character.pose = this.cooldown > 0.6 ? 'cheer' : 'idle';
   }
 
+  /**
+   * CPU runners: of the spots along the run-out, head for the nearest one that no
+   * boulder they've noticed will roll over, and that they can reach without
+   * crossing a boulder's path just as it arrives.
+   */
   private runnerIntent(p: MinigamePlayer): number {
     if (p.controller) return p.controller.stickX;
     const x = p.character.position.x;
-    let threat: Rock | null = null;
-    for (const r of this.rocks) {
-      const z = r.mesh.position.z;
-      // Notice rocks once they're about halfway down; per-CPU reaction differs.
-      if (z > -4 - (p.seat % 3) * 2 && z < RUNNER_Z + 1 && Math.abs(r.mesh.position.x - x) < ROCK_R + 0.9) threat = r;
+    const reach = ROCK_R + 0.6;
+    const seen = this.rocks.filter((r) => r.mesh.position.z > r.notice.get(p.seat)! && r.mesh.position.z < RUNNER_Z + 1);
+    if (!seen.some((r) => Math.abs(r.mesh.position.x - x) < reach + 1)) return Math.sin(this.t * 0.7 + p.seat) * 0.3;
+    let best = x;
+    let cost = Infinity;
+    for (let c = -RUN_X; c <= RUN_X + 0.01; c += 0.25) {
+      const lo = Math.min(x, c);
+      const hi = Math.max(x, c);
+      const safe = seen.every((r) => {
+        const rx = r.mesh.position.x;
+        if (Math.abs(c - rx) < reach) return false;
+        if (hi < rx - reach || lo > rx + reach) return true;
+        // Crossing its path: only if we'd be clear of it before it gets here.
+        const eta = (RUNNER_Z - ROCK_R - 0.45 - r.mesh.position.z) / this.speed;
+        const far = c > rx ? rx + reach : rx - reach;
+        return Math.abs(far - x) / RUNNER_SPEED < eta - 0.05;
+      });
+      // Don't pile onto a spot a teammate already stands on.
+      const crowd = this.runners.some((o) => o !== p && o.alive && Math.abs(o.character.position.x - c) < 0.95) ? 2.5 : 0;
+      if (safe && Math.abs(c - x) + crowd < cost) {
+        cost = Math.abs(c - x) + crowd;
+        best = c;
+      }
     }
-    if (!threat) return (Math.sin(this.t * 0.7 + p.seat) * 0.3);
-    const away = x >= threat.mesh.position.x ? 1 : -1;
-    // Don't run into the side wall.
-    if (Math.abs(x + away) > 5.5) return -away;
-    return away;
+    if (cost === Infinity) {
+      // Nowhere safe: just get as far from the nearest boulder as possible.
+      const near = seen.reduce((a, r) => (Math.abs(r.mesh.position.x - x) < Math.abs(a.mesh.position.x - x) ? r : a));
+      return x >= near.mesh.position.x ? 1 : -1;
+    }
+    return THREE.MathUtils.clamp((best - x) * 4, -1, 1);
   }
 
   play(dt: number): void {
+    this.clock += dt;
     this.soloControl(dt);
 
     for (const p of this.runners) {
@@ -154,17 +192,19 @@ class RollingRock extends Minigame {
         continue;
       }
       const x = THREE.MathUtils.clamp(this.runnerIntent(p), -1, 1);
-      p.character.position.x = THREE.MathUtils.clamp(p.character.position.x + x * RUNNER_SPEED * dt, -5.6, 5.6);
+      p.character.position.x = THREE.MathUtils.clamp(p.character.position.x + x * RUNNER_SPEED * dt, -RUN_X, RUN_X);
       face(p, new THREE.Vector3(x, 0, Math.abs(x) < 0.1 ? -1 : 0), dt);
       moveAnim(p, Math.abs(x));
     }
     separate(this.runners.filter((r) => r.alive), 0.45);
+    for (const p of this.runners) if (p.alive) p.character.position.x = THREE.MathUtils.clamp(p.character.position.x, -RUN_X, RUN_X);
 
+    const speed = (this.speed = ROCK_SPEED + this.clock * 0.08);
     for (const r of [...this.rocks]) {
       const m = r.mesh;
-      m.position.z += ROCK_SPEED * dt;
+      m.position.z += speed * dt;
       m.position.y = groundY(m.position.z) + ROCK_R;
-      m.rotation.x += (ROCK_SPEED / ROCK_R) * dt;
+      m.rotation.x += (speed / ROCK_R) * dt;
       for (const p of this.runners) {
         if (p.alive && m.position.distanceTo(p.character.position.clone().setY(ROCK_R)) < ROCK_R + 0.45) {
           knockOut(p, new THREE.Vector3(0, 2, 9));

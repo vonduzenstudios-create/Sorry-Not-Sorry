@@ -232,8 +232,9 @@ class TankTangle extends Minigame {
       const tank = this.buildTank(team, driver, gunner);
       this.tanks.push(tank);
     }
-    this.camera.position.set(0, 21, 14);
-    this.camera.lookAt(0, 0, 0.8);
+    // Set a little low in the frame, so the score strip doesn't hide the far crates.
+    this.camera.position.set(0, 22, 14.4);
+    this.camera.lookAt(0, 0, -0.3);
     this.board = document.createElement('div');
     this.board.className = 'mg-score panel';
     this.overlay.appendChild(this.board);

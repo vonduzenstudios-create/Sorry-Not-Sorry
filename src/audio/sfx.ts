@@ -1,12 +1,12 @@
 import type { AudioEngine } from './engine';
 import { noteToFreq, playVoice, type Instrument } from './synth';
 
-export type SfxName = 'select' | 'confirm' | 'back' | 'coin' | 'jump' | 'star' | 'dice' | 'boom' | 'join' | 'pop' | 'whistle' | 'tick';
+export type SfxName = 'select' | 'confirm' | 'back' | 'coin' | 'jump' | 'star' | 'dice' | 'boom' | 'join' | 'pop' | 'whistle' | 'tick' | 'step' | 'hurt' | 'heal' | 'lose' | 'splash';
 
 type Step = [instrument: Instrument, note: string, offset: number, duration: number, volume: number];
 
 /** Each SFX is a tiny score of synth hits relative to "now". */
-const RECIPES: Record<Exclude<SfxName, 'jump' | 'boom' | 'dice' | 'pop' | 'whistle'>, Step[]> = {
+const RECIPES: Record<Exclude<SfxName, 'jump' | 'boom' | 'dice' | 'pop' | 'whistle' | 'step' | 'hurt' | 'splash'>, Step[]> = {
   select: [['square', 'A5', 0, 0.05, 0.25]],
   tick: [['pulse', 'E6', 0, 0.025, 0.14]],
   confirm: [
@@ -25,6 +25,19 @@ const RECIPES: Record<Exclude<SfxName, 'jump' | 'boom' | 'dice' | 'pop' | 'whist
     ['bell', 'C6', 0, 0.2, 0.4],
     ['bell', 'E6', 0.07, 0.2, 0.4],
     ['bell', 'G6', 0.14, 0.3, 0.4],
+  ],
+  // Healing: a soft rising sparkle.
+  heal: [
+    ['bell', 'G5', 0, 0.18, 0.3],
+    ['bell', 'B5', 0.07, 0.18, 0.3],
+    ['bell', 'D6', 0.14, 0.18, 0.3],
+    ['bell', 'G6', 0.21, 0.4, 0.32],
+  ],
+  // Losing coins: the coin chime run backwards and down.
+  lose: [
+    ['square', 'E5', 0, 0.06, 0.22],
+    ['square', 'B4', 0.07, 0.06, 0.22],
+    ['square', 'E4', 0.14, 0.18, 0.2],
   ],
   star: [
     ['bell', 'C6', 0, 0.2, 0.4],
@@ -51,6 +64,49 @@ export function playSfx(engine: AudioEngine, name: SfxName): void {
     o.connect(g).connect(out);
     o.start(now);
     o.stop(now + 0.22);
+    return;
+  }
+
+  if (name === 'step') {
+    // A soft footfall: a muffled tap with a little wooden knock.
+    const n = ctx.createBufferSource();
+    n.buffer = engine.noise;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 900;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.35, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
+    n.connect(lp).connect(g).connect(out);
+    n.start(now);
+    n.stop(now + 0.08);
+    playVoice(engine, out, { instrument: 'pluck', freq: noteToFreq('A4'), time: now, duration: 0.05, volume: 0.12 });
+    return;
+  }
+
+  if (name === 'hurt') {
+    // A cartoon thwack: a punchy low drop over a short slap of noise.
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(320, now);
+    o.frequency.exponentialRampToValueAtTime(70, now + 0.22);
+    g.gain.setValueAtTime(0.5, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+    o.connect(g).connect(out);
+    o.start(now);
+    o.stop(now + 0.28);
+    const n = ctx.createBufferSource();
+    n.buffer = engine.noise;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1600;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.6, now);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+    n.connect(bp).connect(ng).connect(out);
+    n.start(now);
+    n.stop(now + 0.1);
     return;
   }
 
@@ -94,6 +150,36 @@ export function playSfx(engine: AudioEngine, name: SfxName): void {
     o.connect(og).connect(out);
     o.start(now);
     o.stop(now + 0.14);
+    return;
+  }
+
+  if (name === 'splash') {
+    // Something heavy hits water: a falling hiss and a low bloop.
+    const n = ctx.createBufferSource();
+    n.buffer = engine.noise;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 0.8;
+    bp.frequency.setValueAtTime(2600, now);
+    bp.frequency.exponentialRampToValueAtTime(380, now + 0.45);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.75, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.55);
+    n.connect(bp).connect(g).connect(out);
+    n.start(now);
+    n.stop(now + 0.6);
+    const o = ctx.createOscillator();
+    const og = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(180, now + 0.03);
+    o.frequency.exponentialRampToValueAtTime(70, now + 0.25);
+    og.gain.setValueAtTime(0.0001, now);
+    og.gain.exponentialRampToValueAtTime(0.35, now + 0.04);
+    og.gain.exponentialRampToValueAtTime(0.0001, now + 0.3);
+    o.connect(og).connect(out);
+    o.start(now);
+    o.stop(now + 0.32);
     return;
   }
 

@@ -33,38 +33,60 @@ class BumperBrawl extends Minigame {
       this.balls.set(p, { mesh, vel: new THREE.Vector3() });
       p.character.position.y = BALL * 2 - 0.15;
       p.character.scale.setScalar(0.8);
+      const rng = this.game.rng;
+      p.data.margin = 1.8 + rng.next() * 1.2;
+      p.data.aggro = 0.72 + rng.next() * 0.28;
+      p.data.phase = rng.next() * 6.28;
+      p.data.retarget = 0;
     }
     this.camera.position.set(0, 17, 15);
     this.camera.lookAt(0, 0, 0.5);
   }
 
-  private intent(p: MinigamePlayer, ball: Ball): THREE.Vector3 {
+  /**
+   * CPUs each have their own nerve: how close to the rim they dare roll, how
+   * hard they charge, and who they pick on. They come at a rival from the
+   * middle side so the hit sends them toward the rim.
+   */
+  private intent(p: MinigamePlayer, ball: Ball, dt: number): THREE.Vector3 {
     if (p.controller) return stick(p);
+    const rng = this.game.rng;
     const pos = ball.mesh.position;
     const flat = Math.hypot(pos.x, pos.z);
-    // Near the edge: get back to the middle.
-    if (flat > RADIUS - 2.2) return new THREE.Vector3(-pos.x, 0, -pos.z).normalize();
-    let target: THREE.Vector3 | null = null;
-    let best = Infinity;
-    for (const o of this.alive) {
-      if (o === p) continue;
-      const d = this.balls.get(o)!.mesh.position.distanceTo(pos);
-      if (d < best) {
-        best = d;
-        target = this.balls.get(o)!.mesh.position;
-      }
+    const margin = p.data.margin as number;
+    // Near the edge, or sliding toward it: get back to the middle.
+    const outward = flat > 0.01 ? (pos.x * ball.vel.x + pos.z * ball.vel.z) / flat : 0;
+    if (flat > RADIUS - margin || (flat > RADIUS - margin - 2 && outward > 5)) return new THREE.Vector3(-pos.x, 0, -pos.z).normalize();
+    p.data.retarget = (p.data.retarget as number) - dt;
+    let target = p.data.target as MinigamePlayer | undefined;
+    if (!target || !target.alive || (p.data.retarget as number) <= 0) {
+      p.data.retarget = 0.8 + rng.next() * 1.6;
+      // Mostly whoever is nearest or closest to falling off, sometimes anyone.
+      const rivals = this.alive.filter((o) => o !== p);
+      const score = (o: MinigamePlayer) => {
+        const q = this.balls.get(o)!.mesh.position;
+        return q.distanceTo(pos) - Math.hypot(q.x, q.z) * 0.6 + rng.next() * 4;
+      };
+      target = rivals.length ? rivals.reduce((a, b) => (score(b) < score(a) ? b : a)) : undefined;
+      p.data.target = target;
     }
     if (!target) return new THREE.Vector3();
-    // Wobble so CPUs don't all beeline identically.
-    const dir = target.clone().sub(pos).setY(0).normalize();
-    dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.sin(this.t * 2 + p.seat) * 0.5);
-    return dir.multiplyScalar(0.85);
+    const q = this.balls.get(target)!.mesh.position;
+    const qFlat = Math.max(0.01, Math.hypot(q.x, q.z));
+    // Line up on the inside of them first, then charge through.
+    const behind = new THREE.Vector3(q.x - (q.x / qFlat) * 1.6, 0, q.z - (q.z / qFlat) * 1.6);
+    const lined = behind.distanceTo(pos) < 1.2 || q.distanceTo(pos) < BALL * 2.6;
+    const goal = lined ? q : behind;
+    const dir = goal.clone().sub(pos).setY(0).normalize();
+    dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.sin(this.t * 2 + (p.data.phase as number)) * 0.35);
+    return dir.multiplyScalar(p.data.aggro as number);
   }
 
   play(dt: number): void {
+    const before = this.alive;
     for (const p of this.alive) {
       const ball = this.balls.get(p)!;
-      const dir = this.intent(p, ball);
+      const dir = this.intent(p, ball, dt);
       ball.vel.addScaledVector(dir, ACCEL * dt);
       ball.vel.multiplyScalar(Math.exp(-DRAG * dt));
     }
@@ -118,7 +140,8 @@ class BumperBrawl extends Minigame {
       }
     }
 
-    if (this.alive.length <= 1) this.finish(this.alive);
+    // The last riders going over on the same frame share the win.
+    if (this.alive.length <= 1) this.finish(this.alive.length ? this.alive : before);
   }
 
   animate(dt: number): void {

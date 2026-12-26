@@ -447,7 +447,7 @@ export class Train {
       w.mesh.instanceMatrix.needsUpdate = true;
     }
     const loco = this.cars[0].obj;
-    this.smoke.group.position.set(1.36, RAIL_TOP + 2.65, 0).applyMatrix4(loco.matrix);
+    (this.smoke.source ??= new THREE.Vector3()).set(1.36, RAIL_TOP + 2.65, 0).applyMatrix4(loco.matrix);
     this.seat.set(0, RAIL_TOP + 1.12, 0).applyMatrix4(this.cars[1].obj.matrix);
   }
 

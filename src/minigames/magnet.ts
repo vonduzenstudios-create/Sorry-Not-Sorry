@@ -42,6 +42,7 @@ const METALS = 4;
 class MagnetMayhem extends Minigame {
   readonly timeLimit = 35;
   private scraps: Scrap[] = [];
+  private grabbed: { mesh: THREE.Mesh; by: MinigamePlayer; t: number }[] = [];
   private count: number[] = [];
   private yard!: Yard;
   private zone!: ReturnType<typeof buildZone>;
@@ -98,9 +99,10 @@ class MagnetMayhem extends Minigame {
     return s;
   }
 
-  private remove(s: Scrap): void {
-    this.scene.remove(s.mesh);
+  /** Out of play at once, but the piece still zips into the player's arms before it goes. */
+  private take(s: Scrap, p: MinigamePlayer): void {
     this.scraps.splice(this.scraps.indexOf(s), 1);
+    this.grabbed.push({ mesh: s.mesh, by: p, t: 0 });
   }
 
   private pickTarget(): void {
@@ -222,8 +224,13 @@ class MagnetMayhem extends Minigame {
         s.vel.multiplyScalar(Math.exp(-2.5 * dt));
         pos.addScaledVector(s.vel, dt);
       }
-      // Off the edge: gone for good.
-      if (Math.hypot(pos.x, pos.z) > RADIUS + 0.3 && s.state === 'floor') this.remove(s);
+      // The yard's rim stops loose scrap rather than letting it blink out past the edge.
+      const r = Math.hypot(pos.x, pos.z);
+      if (r > RADIUS - 0.25 && s.state === 'floor') {
+        pos.multiplyScalar((RADIUS - 0.25) / r);
+        const out = s.vel.x * pos.x + s.vel.z * pos.z;
+        if (out > 0) s.vel.addScaledVector(new THREE.Vector3(pos.x, 0, pos.z), (-out / ((RADIUS - 0.25) ** 2)) * 1.5);
+      }
     }
 
     // Keep the yard stocked: fresh scrap drops in from above.
@@ -292,7 +299,7 @@ class MagnetMayhem extends Minigame {
         const sp = s.mesh.position;
         if (Math.hypot(sp.x - c.position.x, sp.z - c.position.z) < GRAB) {
           this.sparks.burst(sp, { count: 7, colors: [0xffe08a, 0xffffff], speed: 3, up: 2.5, life: 0.4, size: 0.05, gravity: 8, glow: 2.4 });
-          this.remove(s);
+          this.take(s, p);
           this.count[i]++;
           changed = true;
           this.game.audio.play('coin');
@@ -342,6 +349,15 @@ class MagnetMayhem extends Minigame {
 
   animate(dt: number): void {
     super.animate(dt);
+    this.grabbed = this.grabbed.filter((g) => {
+      g.t += dt;
+      const k = Math.min(1, g.t / 0.18);
+      g.mesh.position.lerp(g.by.character.position.clone().setY(1.1), k);
+      g.mesh.scale.setScalar(Math.max(0.01, 1 - k * 0.9));
+      if (k < 1) return true;
+      this.scene.remove(g.mesh);
+      return false;
+    });
     const shake = this.phase === 'warn' ? Math.sin(this.t * 60) * 0.12 : 0;
     const dip = this.phase === 'surge' ? -0.8 : 0;
     const magnet = this.yard.magnet;

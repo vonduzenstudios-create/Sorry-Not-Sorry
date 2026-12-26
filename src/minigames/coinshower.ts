@@ -234,6 +234,8 @@ class CoinShower extends Minigame {
   /** CPUs go for the best coin they can reach, and steer clear of spikes. */
   private cpu(p: MinigamePlayer): THREE.Vector3 {
     const pos = p.character.position;
+    // Each CPU has its own taste in coins, and changes its mind now and then.
+    if (p.data.whim === undefined || this.game.rng.next() < 1 / 90) p.data.whim = this.game.rng.next() * 6.28;
     let best: Drop | null = null;
     let score = -Infinity;
     for (const d of this.drops) {
@@ -243,7 +245,7 @@ class CoinShower extends Minigame {
       const beaten = this.players.some(
         (o) => o !== p && Math.hypot(d.mesh.position.x - o.character.position.x, d.mesh.position.z - o.character.position.z) < dist - 0.5,
       );
-      const s = d.value * 2 - dist - (beaten ? 4 : 0) - Math.max(0, d.mesh.position.y) * 0.15 + Math.sin(p.seat * 3 + d.mesh.position.x) * 0.8;
+      const s = d.value * 2 - dist - (beaten ? 4 : 0) - Math.max(0, d.mesh.position.y) * 0.15 + Math.sin((p.data.whim as number) + d.mesh.position.x * 1.3 + d.mesh.position.z) * 1.2;
       if (s > score) {
         score = s;
         best = d;
@@ -267,6 +269,8 @@ class CoinShower extends Minigame {
       this.spawn = 0.22;
     }
 
+    // Everyone decides from the same snapshot before anyone moves, so seat order is no edge.
+    const moves = new Map(this.players.map((p) => [p, (p.data.stun as number) > 0 ? null : p.controller ? stick(p) : this.cpu(p)]));
     for (const p of this.players) {
       const c = p.character;
       const stun = p.data.stun as number;
@@ -276,7 +280,7 @@ class CoinShower extends Minigame {
         c.pose = 'sulk';
         continue;
       }
-      const move = p.controller ? stick(p) : this.cpu(p);
+      const move = moves.get(p)!;
       c.position.addScaledVector(move, SPEED * dt);
       const flat = Math.hypot(c.position.x, c.position.z);
       if (flat > RADIUS - 0.5) c.position.multiplyScalar((RADIUS - 0.5) / flat);
@@ -301,11 +305,18 @@ class CoinShower extends Minigame {
         }
       }
       if (d.mesh.position.y > 2.2) continue;
+      // Whoever is closest gets it, so a crowd around one coin isn't won by seat order.
+      let taker: MinigamePlayer | null = null;
+      let near = GRAB * GRAB;
       for (const p of this.players) {
         if ((p.data.stun as number) > 0) continue;
         const dx = p.character.position.x - d.mesh.position.x;
         const dz = p.character.position.z - d.mesh.position.z;
-        if (dx * dx + dz * dz > GRAB * GRAB) continue;
+        if (dx * dx + dz * dz > near) continue;
+        near = dx * dx + dz * dz;
+        taker = p;
+      }
+      for (const p of taker ? [taker] : []) {
         if (d.value === 0) {
           p.data.stun = 1.2;
           p.character.setExpression('surprised');

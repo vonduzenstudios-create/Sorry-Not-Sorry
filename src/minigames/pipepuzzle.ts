@@ -371,6 +371,8 @@ class PipePuzzle extends Minigame {
   readonly timeLimit = 75;
   private puzzles: Puzzle[] = [];
   private teams: Team[] = [];
+  /** Pieces of a solved board on their way out. */
+  private leaving: THREE.Group[] = [];
   private cursors = new Map<MinigamePlayer, Cursor>();
   private teamColors: number[] = [];
   private bubbles: Motes[] = [];
@@ -441,7 +443,9 @@ class PipePuzzle extends Minigame {
   }
 
   private loadPuzzle(team: Team): void {
-    for (const row of team.tiles) for (const tile of row) this.scene.remove(tile.group);
+    // The solved board's pieces shrink away and the new ones pop up in a wave from the tap.
+    const fresh = team.tiles.length > 0;
+    for (const row of team.tiles) for (const tile of row) this.leaving.push(tile.group);
     const pz = this.puzzleFor(team.puzzle);
     team.tiles = pz.start.map((row, r) =>
       row.map((mask, c) => {
@@ -457,6 +461,10 @@ class PipePuzzle extends Minigame {
         inner.add(buildSet(`pipe:plate:${bend}`, (m) => plateModel(m, bend)), pipe);
         group.add(inner);
         group.position.copy(this.cellPos(team, r, c));
+        if (fresh) {
+          group.scale.setScalar(0.001);
+          group.userData.wait = 0.15 + (r + c) * 0.045;
+        }
         this.scene.add(group);
         return { group, mat, mask, turns: 0 };
       }),
@@ -568,6 +576,11 @@ class PipePuzzle extends Minigame {
     for (const team of this.teams) {
       for (const row of team.tiles) {
         for (const tile of row) {
+          const g = tile.group;
+          if (g.scale.x < 1) {
+            g.userData.wait = ((g.userData.wait as number | undefined) ?? 0) - dt;
+            if ((g.userData.wait as number) <= 0) g.scale.setScalar(Math.min(1, g.scale.x + dt * 6));
+          }
           const target = -tile.turns * (Math.PI / 2);
           tile.group.rotation.y += (target - tile.group.rotation.y) * Math.min(1, dt * 18);
         }
@@ -577,6 +590,12 @@ class PipePuzzle extends Minigame {
       team.water.scale.y += (h - team.water.scale.y) * Math.min(1, dt * 8);
       team.water.position.y = 0.15 + team.water.scale.y / 2;
     }
+    this.leaving = this.leaving.filter((g) => {
+      g.scale.setScalar(Math.max(0, g.scale.x - dt * 7));
+      if (g.scale.x > 0) return true;
+      this.scene.remove(g);
+      return false;
+    });
     for (const p of this.players) {
       const hop = (p.data.hop as number | undefined) ?? 0;
       if (hop > 0) {

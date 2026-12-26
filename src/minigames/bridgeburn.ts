@@ -39,6 +39,8 @@ interface Plank {
   t: number;
   x: number;
   z: number;
+  /** Looks only: it has hit the lava on this fall. */
+  sunk?: boolean;
 }
 
 const colX = (c: number) => (c - (COLS - 1) / 2) * COL_W;
@@ -127,7 +129,10 @@ class BridgeBurn extends Minigame {
     p.data.fallT = -1;
     p.data.vy = 0;
     p.data.air = false;
-    p.data.react = this.game.rng.range(0.25, 0.55);
+    p.data.react = this.game.rng.range(0.2, 0.48);
+    // Looks only: they pop back in at the start with a puff instead of blinking there.
+    p.data.pop = 0;
+    this.embers?.burst(p.character.position.clone().setY(0.4), [0xfff0d0, 0xffc060], 14, { speed: 2.4, up: 2.5, life: 0.5, size: 0.06, spread: 0.3 });
   }
 
   private renderScore(): void {
@@ -306,6 +311,7 @@ class BridgeBurn extends Minigame {
         r.data.across = ((r.data.across as number | undefined) ?? 0) + 1;
         this.game.audio.play('star');
         this.renderScore();
+        this.embers.burst(c.position.clone().setY(0.6), [0xfff0a0, 0x9affa0, 0xffffff], 20, { speed: 3, up: 4, life: 0.7, size: 0.07, spread: 0.3 });
         if (this.made >= NEEDED) return this.finish(this.runners);
         this.respawn(r);
       }
@@ -334,6 +340,8 @@ class BridgeBurn extends Minigame {
           m.visible = true;
           m.position.y += (-0.1 - m.position.y) * Math.min(1, dt * 8);
           m.rotation.z = 0;
+          m.scale.setScalar(1);
+          pl.sunk = false;
           mat.emissive.setHex(0x000000);
         } else if (pl.phase === 'burn') {
           const k = pl.t / BURN;
@@ -345,16 +353,31 @@ class BridgeBurn extends Minigame {
           m.position.y = -0.1 - pl.t * pl.t * 10;
           m.rotation.z = pl.t * 3;
           m.visible = pl.t < 1.2;
+          if (!pl.sunk && pl.t >= 1.2) {
+            // Swallowed by the lava with a spit of sparks.
+            pl.sunk = true;
+            this.embers.burst(new THREE.Vector3(pl.x, -14.7, pl.z), [0xff7a20, 0xffc040, 0xfff0a0], 12, { speed: 2, up: 5, life: 0.8, size: 0.1, spread: 0.6 });
+          }
           if (pl.t > REGROW - 0.4) {
+            // A fresh plank swings up into the gap.
+            const k = THREE.MathUtils.smoothstep(pl.t, REGROW - 0.4, REGROW);
             m.visible = true;
-            m.rotation.z = 0;
-            m.position.y = -1.5;
+            m.rotation.z = (1 - k) * 0.6;
+            m.position.y = -0.1 - (1 - k) * 0.8;
+            m.scale.setScalar(Math.max(0.01, k));
             mat.emissive.setHex(0x000000);
           }
         }
       }
     }
     this.cursor.scale.setScalar(1 + Math.sin(this.t * 7) * 0.05);
+    for (const r of this.runners) {
+      const pop = r.data.pop as number | undefined;
+      if (pop === undefined || pop >= 1) continue;
+      r.data.pop = Math.min(1, pop + dt * 4);
+      const k = r.data.pop as number;
+      r.character.scale.setScalar(Math.max(0.05, 1 + 2.7 * (k - 1) ** 3 + 1.7 * (k - 1) ** 2));
+    }
     this.scenery(this.t, dt);
     this.embers.update(dt);
   }

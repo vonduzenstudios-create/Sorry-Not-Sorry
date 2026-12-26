@@ -509,6 +509,12 @@ function puffMap(): THREE.CanvasTexture {
 export class Plume {
   readonly group = new THREE.Group();
   private puffs: THREE.Sprite[] = [];
+  /**
+   * Set this, and leave the group where it is, for a source that moves: each
+   * puff stays where it was let go, so a running engine leaves a trail.
+   */
+  source: THREE.Vector3 | null = null;
+  private born: { cycle: number; at: THREE.Vector3 }[] = [];
 
   constructor(private o: { count: number; size: number; rise: number; rate: number; color?: number; drift?: V3; opacity?: number }) {
     for (let i = 0; i < o.count; i++) {
@@ -526,6 +532,12 @@ export class Plume {
       const turn = chance(Math.floor(n) * 7 + i);
       const spread = k * rise;
       p.position.set((drift[0] + (turn - 0.5) * 0.3) * spread, rise * k, (drift[2] + (turn - 0.5) * 0.2) * spread);
+      if (this.source) {
+        const b = (this.born[i] ??= { cycle: NaN, at: this.source.clone() });
+        if (b.cycle !== Math.floor(n)) b.at.copy(this.source);
+        b.cycle = Math.floor(n);
+        p.position.add(b.at);
+      }
       p.scale.setScalar(size * (0.5 + k * 1.9));
       p.material.rotation = turn * 6 + k * (turn - 0.5);
       p.material.opacity = Math.min(1, k * 8) * (1 - k) ** 1.2 * opacity;

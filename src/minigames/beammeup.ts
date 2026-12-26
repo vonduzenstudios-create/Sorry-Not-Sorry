@@ -6,13 +6,15 @@ import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const RADIUS = 8;
 const RUN_SPEED = 5.2;
-const UFO_SPEED = 6.5;
+const UFO_SPEED = 6.3;
 /** The beam slows the saucer down while it's on. */
-const BEAM_SPEED = 3.2;
+const BEAM_SPEED = 3;
 const BEAM_R = 1.3;
 /** Seconds inside the beam before a runner is lifted away. */
-const LIFT_TIME = 0.9;
+const LIFT_TIME = 1.0;
 const UFO_Y = 5;
+/** Runners in the beam move at this share of their speed. */
+const BEAM_DRAG = 0.8;
 
 /**
  * 1 vs 3. The solo player flies a saucer and holds A to switch on the tractor
@@ -27,6 +29,9 @@ class BeamMeUp extends Minigame {
   private motes!: Bits;
   private scenery!: (t: number) => void;
   private beamOn = false;
+  private chasing: MinigamePlayer | null = null;
+  private wobble = new THREE.Vector3();
+  private wobbleIn = 0;
   private board!: HTMLDivElement;
 
   private get solo(): MinigamePlayer {
@@ -58,9 +63,13 @@ class BeamMeUp extends Minigame {
     this.runners.forEach((p, i) => {
       p.character.position.set((i - 1) * 3, 0, 3);
       p.data.caught = 0;
+      p.data.vel = new THREE.Vector3();
+      // How close CPU runners let the saucer come before they bolt.
+      p.data.nerve = 5.5 + this.game.rng.next() * 2.5;
     });
-    this.camera.position.set(0, 16, 14);
-    this.camera.lookAt(0, 0.5, 0.5);
+    // Steep enough that the hovering saucer doesn't hide whoever is under it.
+    this.camera.position.set(0, 26, 12.5);
+    this.camera.lookAt(0, 0.5, -1.2);
     this.board = document.createElement('div');
     this.board.className = 'mg-score panel';
     this.overlay.appendChild(this.board);
@@ -72,37 +81,63 @@ class BeamMeUp extends Minigame {
     this.board.textContent = `On the ground: ${left}`;
   }
 
-  /** CPU saucer chases the nearest runner and beams when overhead. */
+  /**
+   * CPU saucer picks the easiest runner (close, and pinned near the fence),
+   * sticks with one it has half lifted, leads by their real movement, and
+   * keeps the beam on while they are still under it.
+   */
   private cpuSaucer(): { dir: THREE.Vector3; beam: boolean } {
     const at = new THREE.Vector3(this.ufo.position.x, 0, this.ufo.position.z);
     let target: MinigamePlayer | null = null;
     let best = Infinity;
     for (const r of this.runners) {
       if (!r.alive) continue;
-      const d = r.character.position.distanceTo(at);
-      if (d < best) {
-        best = d;
+      const pos = r.character.position;
+      const d = Math.hypot(pos.x - at.x, pos.z - at.z);
+      const edge = Math.hypot(pos.x, pos.z) / RADIUS;
+      const score = d - edge * 2 - (r.data.caught as number) * 6 - (r === this.chasing ? 1.5 : 0);
+      if (score < best) {
+        best = score;
         target = r;
       }
     }
+    this.chasing = target;
     if (!target) return { dir: new THREE.Vector3(), beam: false };
-    const lead = (target.data.vel as THREE.Vector3 | undefined)?.clone().multiplyScalar(0.35) ?? new THREE.Vector3();
-    const dir = target.character.position.clone().add(lead).sub(at).setY(0);
-    const dist = dir.length();
-    return { dir: dist > 0.2 ? dir.normalize() : new THREE.Vector3(), beam: dist < BEAM_R * 0.9 };
+    const pos = target.character.position;
+    const dist = Math.hypot(pos.x - at.x, pos.z - at.z);
+    const lead = (target.data.vel as THREE.Vector3).clone().multiplyScalar(Math.min(0.5, dist / UFO_SPEED));
+    // A CPU pilot's hand wobbles: it re-reads where to aim every so often.
+    this.wobbleIn -= 1 / 60;
+    if (this.wobbleIn <= 0) {
+      const rng = this.game.rng;
+      this.wobbleIn = 0.5 + rng.next() * 0.8;
+      const a = rng.next() * Math.PI * 2;
+      const m = rng.next() * 0.9;
+      this.wobble.set(Math.cos(a) * m, 0, Math.sin(a) * m);
+    }
+    const dir = pos.clone().add(lead).add(this.wobble).sub(at).setY(0);
+    const beam = dist < BEAM_R * (this.beamOn ? 1.05 : 0.8);
+    return { dir: dir.length() > 0.15 ? dir.normalize().multiplyScalar(Math.min(1, dir.length() * 2)) : new THREE.Vector3(), beam };
   }
 
-  /** CPU runners flee from the saucer's shadow, and keep off the edge. */
+  /** CPU runners flee from the saucer's shadow, and slip along the fence instead of pinning themselves to it. */
   private cpuRunner(p: MinigamePlayer): THREE.Vector3 {
     const pos = p.character.position;
     const away = new THREE.Vector3(pos.x - this.ufo.position.x, 0, pos.z - this.ufo.position.z);
     const d = away.length();
-    const dir = new THREE.Vector3();
-    if (d < 5.5) dir.addScaledVector(away.normalize(), (5.5 - d) / 2);
+    away.divideScalar(Math.max(d, 0.01));
     const flat = Math.hypot(pos.x, pos.z);
-    if (flat > RADIUS - 2.5) dir.add(new THREE.Vector3(-pos.x, 0, -pos.z).normalize().multiplyScalar(1.2));
-    // Circle-strafe so they don't pin themselves against the edge.
-    dir.add(new THREE.Vector3(-away.z, 0, away.x).normalize().multiplyScalar(0.4 * (p.seat % 2 ? 1 : -1)));
+    const out = new THREE.Vector3(pos.x, 0, pos.z).divideScalar(Math.max(flat, 0.01));
+    const tangent = new THREE.Vector3(-out.z, 0, out.x);
+    if (tangent.dot(away) < 0) tangent.negate();
+    // Out by the fence, running straight away just pins you: run along it, curling back in.
+    const pin = THREE.MathUtils.smoothstep(flat, RADIUS - 4, RADIUS - 1.2) * Math.max(0, away.dot(out));
+    const dir = away.clone().multiplyScalar(1 - pin).addScaledVector(tangent, pin * 1.2).addScaledVector(out, -pin * 0.35);
+    // Calm when the saucer is far: amble back toward the open middle.
+    const fear = THREE.MathUtils.smoothstep((p.data.nerve as number) - d, 0, 3);
+    if (dir.lengthSq() > 0) dir.normalize();
+    dir.multiplyScalar(fear);
+    if (flat > 3) dir.addScaledVector(out, -(1 - fear) * 0.35);
     if (dir.lengthSq() > 1) dir.normalize();
     return dir.multiplyScalar(0.92);
   }
@@ -142,15 +177,18 @@ class BeamMeUp extends Minigame {
         continue;
       }
       const move = r.controller ? stick(r) : this.cpuRunner(r);
-      r.data.vel = move.clone().multiplyScalar(RUN_SPEED);
-      c.position.addScaledVector(move, RUN_SPEED * dt);
+      // The tractor beam drags at your feet, so getting out takes a moment.
+      const held = this.beamOn && Math.hypot(c.position.x - this.ufo.position.x, c.position.z - this.ufo.position.z) < BEAM_R;
+      const was = c.position.clone();
+      c.position.addScaledVector(move, RUN_SPEED * (held ? BEAM_DRAG : 1) * dt);
       const f = Math.hypot(c.position.x, c.position.z);
       if (f > RADIUS - 0.6) c.position.multiplyScalar((RADIUS - 0.6) / f);
+      r.data.vel = c.position.clone().sub(was).setY(0).divideScalar(Math.max(dt, 1e-4));
       face(r, move, dt);
       moveAnim(r, move.length());
 
       const inBeam = this.beamOn && Math.hypot(c.position.x - this.ufo.position.x, c.position.z - this.ufo.position.z) < BEAM_R;
-      r.data.caught = inBeam ? (r.data.caught as number) + dt : Math.max(0, (r.data.caught as number) - dt * 0.5);
+      r.data.caught = inBeam ? (r.data.caught as number) + dt : Math.max(0, (r.data.caught as number) - dt * 1.2);
       c.position.y = Math.min(1.2, (r.data.caught as number) * 1.3);
       if (inBeam) c.setExpression('surprised');
       if ((r.data.caught as number) >= LIFT_TIME) {

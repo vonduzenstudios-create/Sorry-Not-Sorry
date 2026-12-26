@@ -163,8 +163,9 @@ export class Smoke {
     }
   }
 
-  update(t: number): void {
-    for (const p of this.puffs) this.place(p, (t * this.rate + (p.userData.offset as number)) % 1, 0);
+  /** `amount` 0..1 thins the whole plume, so it can die away instead of vanishing. */
+  update(t: number, amount = 1): void {
+    for (const p of this.puffs) this.place(p, (t * this.rate + (p.userData.offset as number)) % 1, 0, amount);
   }
 
   /**
@@ -184,14 +185,14 @@ export class Smoke {
     return any;
   }
 
-  private place(p: THREE.Mesh, k: number, spread: number): void {
+  private place(p: THREE.Mesh, k: number, spread: number, amount = 1): void {
     // A volley's puffs fan out a little so they don't sit inside each other.
     const a = spread * 2.4;
     const out = spread ? (1 - (1 - k) ** 3) * this.size * 1.4 : 0;
     p.position.set(this.drift.x * k * this.rise + Math.cos(a) * out, k * this.rise + Math.sin(a * 1.3) * out * 0.4, this.drift.z * k * this.rise + Math.sin(a) * out);
     p.scale.setScalar(this.size * (0.4 + k * 1.2));
     // Fade in as well as out, so a puff starting over never pops into view.
-    (p.material as THREE.MeshStandardMaterial).opacity = Math.min(1, k * 8, (1 - k) * 1.6) * 0.85;
+    (p.material as THREE.MeshStandardMaterial).opacity = Math.min(1, k * 8, (1 - k) * 1.6) * 0.85 * amount;
   }
 }
 
