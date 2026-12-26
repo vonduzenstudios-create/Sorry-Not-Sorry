@@ -16,6 +16,8 @@ interface Bomb {
   color: number;
   target: THREE.Vector3;
   t: number;
+  /** Per seat: how late into the fall a CPU notices this shell. */
+  notice: number[];
 }
 
 interface Blast {
@@ -47,7 +49,7 @@ class BombDrop extends Minigame {
     // Half the bombs aim near a random survivor so nobody can just stand still.
     const alive = this.alive;
     const target = new THREE.Vector3();
-    if (alive.length && this.game.rng.next() < 0.5) {
+    if (alive.length && this.game.rng.next() < 0.5 + (this.t / this.timeLimit) * 0.25) {
       target.copy(this.game.rng.pick(alive).character.position);
       target.x += this.game.rng.range(-1.2, 1.2);
       target.z += this.game.rng.range(-1.2, 1.2);
@@ -63,7 +65,7 @@ class BombDrop extends Minigame {
     const mark = dangerMark(BLAST);
     mark.group.position.copy(target).setY(0.05 + (this.dropped % 8) * 0.003);
     this.scene.add(group, mark.group);
-    this.bombs.push({ group, mark, color, target, t: 0 });
+    this.bombs.push({ group, mark, color, target, t: 0, notice: this.players.map(() => 0.15 + this.game.rng.next() ** 1.5 * 0.72) });
   }
 
   private explode(b: Bomb): void {
@@ -90,7 +92,7 @@ class BombDrop extends Minigame {
       const d = pos.clone().setY(0).sub(b.target);
       const len = d.length();
       // Reaction gets sharper as the bomb gets lower, with a little per-CPU slack.
-      if (len < BLAST + 1 && b.t > 0.15 + (p.seat % 3) * 0.12) away.addScaledVector(d.normalize(), (BLAST + 1 - len) * 2);
+      if (len < BLAST + 1 && b.t > b.notice[this.players.indexOf(p)]) away.addScaledVector(d.normalize(), (BLAST + 1 - len) * 2);
     }
     const flat = Math.hypot(pos.x, pos.z);
     if (flat > RADIUS - 1.6) away.add(new THREE.Vector3(-pos.x, 0, -pos.z).normalize().multiplyScalar(1.5));
@@ -102,7 +104,9 @@ class BombDrop extends Minigame {
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       this.spawn();
-      this.spawnTimer = Math.max(0.22, 0.75 - progress * 0.6);
+      // The barrage thickens toward the end, and the finale drops pairs.
+      if (progress > 0.6 && this.game.rng.next() < (progress - 0.6) * 1.5) this.spawn();
+      this.spawnTimer = Math.max(0.3, 0.75 - progress * 0.5);
     }
 
     for (const b of [...this.bombs]) {

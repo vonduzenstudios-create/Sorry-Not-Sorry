@@ -21,6 +21,8 @@ interface Ball {
   /** +1 flies toward team 0's side (+z), -1 toward team 1's. */
   dir: number;
   team: number;
+  /** Seconds in flight; CPUs need a beat to notice a new shot. */
+  age: number;
 }
 
 interface Balloon {
@@ -68,6 +70,8 @@ class CannonVolley extends Minigame {
           p.character.rotation.y = team === 0 ? Math.PI : 0;
           p.data.cooldown = 0.5;
           p.data.role = i;
+          p.data.react = 0.12 + this.game.rng.next() * 0.2;
+          p.data.whim = this.game.rng.next() * 6.28;
           const cannon = handCannon(PAINT[team]);
           cannon.rotation.x = Math.PI / 2;
           cannon.position.set(0.4, 0.9, 0.35);
@@ -99,17 +103,19 @@ class CannonVolley extends Minigame {
     this.scene.add(mesh);
     this.sparks.burst(mesh.position, [0xffc04a, 0xfff0c0], 12, { speed: 3, life: 0.35, size: 0.07 });
     this.smoke.burst(mesh.position, [0xffffff, 0xd8d4e4], 6, { speed: 1.4, up: 1, life: 0.7, size: 0.3 });
-    this.balls.push({ mesh, dir: -side, team: p.team });
+    this.balls.push({ mesh, dir: -side, team: p.team, age: 0 });
     p.data.cooldown = COOLDOWN;
     this.game.audio.play('boom');
   }
 
   /** Attacker CPUs line up on an enemy balloon; defenders shadow incoming shots. */
   private cpu(p: MinigamePlayer): { x: number; shoot: boolean } {
+    // Every so often a CPU changes its mind about which balloon to go for.
+    if (this.game.rng.next() < 1 / 150) p.data.whim = this.game.rng.next() * 6.28;
     const side = p.team === 0 ? 1 : -1;
     const x = p.character.position.x;
     const incoming = this.balls
-      .filter((b) => b.team !== p.team && b.dir === side)
+      .filter((b) => b.team !== p.team && b.dir === side && b.age > (p.data.react as number))
       .sort((a, b) => Math.abs(a.mesh.position.z - side * LINE_Z) - Math.abs(b.mesh.position.z - side * LINE_Z));
     const defend = incoming.find((b) => this.balloons.some((bl) => bl.team === p.team && !bl.popped && Math.abs(bl.mesh.position.x - b.mesh.position.x) < 0.9));
     if (defend && ((p.data.role as number) === 1 || Math.abs(defend.mesh.position.x - x) < 2.5)) {
@@ -122,7 +128,7 @@ class CannonVolley extends Minigame {
     for (const t of targets) {
       const tx = t.mesh.position.x;
       const blocked = enemies.some((e) => Math.abs(e.character.position.x - tx) < 0.8);
-      const s = -Math.abs(tx - x) * 0.4 - (blocked ? 4 : 0) + Math.sin(p.seat * 2.3 + tx) * 0.6;
+      const s = -Math.abs(tx - x) * 0.4 - (blocked ? 4 : 0) + Math.sin((p.data.whim as number) + tx) * 0.9;
       if (s > score) {
         score = s;
         best = tx;
@@ -156,6 +162,7 @@ class CannonVolley extends Minigame {
     separate(this.players, 0.45);
 
     for (const b of [...this.balls]) {
+      b.age += dt;
       b.mesh.position.z += b.dir * BALL_SPEED * dt;
       let gone = false;
       // Blocked by a body on the receiving side.

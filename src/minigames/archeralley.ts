@@ -42,6 +42,8 @@ interface Target {
   /** Seconds until it pops back up after a hit. */
   down: number;
   bird: boolean;
+  /** Looks only: 1 standing up on its peg, 0 flipped flat after a hit. */
+  up: number;
 }
 
 interface Arrow {
@@ -117,6 +119,8 @@ class ArcherAlley extends Minigame {
   private rigs = new Map<MinigamePlayer, Rig>();
   private bird!: Target;
   private birdTimer = 6;
+  /** The shot bird's fall (looks only). */
+  private birdFall: { x: number; y: number; t: number; dir: number } | null = null;
   private board!: HTMLDivElement;
   private bits!: Bits;
   private sparks!: Bits;
@@ -187,7 +191,7 @@ class ArcherAlley extends Minigame {
     const mesh = bird ? goldenBird(radius) : medallion(lane, radius);
     mesh.position.z = WALL_Z;
     this.scene.add(mesh);
-    return { mesh, lane, x: 0, y: 0, radius, points, speed: 0, down: 0, bird };
+    return { mesh, lane, x: 0, y: 0, radius, points, speed: 0, down: 0, bird, up: 1 };
   }
 
   private renderScore(): void {
@@ -240,7 +244,6 @@ class ArcherAlley extends Minigame {
       if (t.bird) continue;
       if (t.down > 0) {
         t.down -= dt;
-        t.mesh.visible = t.down <= 0;
       }
       t.x = this.predict(t, dt);
     }
@@ -251,7 +254,9 @@ class ArcherAlley extends Minigame {
       this.bird.x = -dir * (HALF_W + 1);
       this.bird.down = 0;
       this.bird.mesh.visible = true;
-      this.bird.mesh.rotation.y = dir > 0 ? 0 : Math.PI;
+      this.birdFall = null;
+      this.bird.mesh.scale.setScalar(1);
+      this.bird.mesh.rotation.set(0, dir > 0 ? 0 : Math.PI, 0);
       this.game.audio.play('star');
     }
     if (this.bird.down === 0) {
@@ -318,11 +323,12 @@ class ArcherAlley extends Minigame {
     this.game.audio.note('bell', ['C6', 'E6', 'G6', 'G6', 'C7'][best.points - 1], 0.12, 0.2);
     this.burst(best);
     a.mesh.visible = false;
-    if (best.bird) this.hideBird();
-    else {
-      best.down = 1.2;
-      best.mesh.visible = false;
-    }
+    if (best.bird) {
+      this.hideBird();
+      // It tumbles out of the sky instead of blinking out.
+      this.birdFall = { x: best.x, y: best.y, t: 0, dir: Math.sign(best.speed) };
+      this.bird.mesh.visible = true;
+    } else best.down = 1.2;
   }
 
   private hideBird(): void {
@@ -343,8 +349,28 @@ class ArcherAlley extends Minigame {
     for (const t of this.targets) {
       t.mesh.position.set(t.x, t.y + (t.bird ? Math.sin(this.t * 6) * 0.25 : 0), WALL_Z);
       if (t.bird) for (const c of t.mesh.children) if (c.name === 'wing') c.rotation.x = Math.sin(this.t * 22) * 0.7 * Math.sign(c.position.z);
-      // Medallions rock on their pegs as they roll along.
-      if (!t.bird) t.mesh.rotation.z = Math.sin(this.t * 3 + t.x * 1.5) * 0.09;
+      if (t.bird) continue;
+      // Medallions rock on their pegs as they roll along, flip flat when hit
+      // and spring back up, and turn edge-on into the wings at each end so the
+      // wrap round the alley never shows.
+      t.up = t.down > 0 ? Math.max(0, t.up - dt * 9) : Math.min(1, t.up + dt * 5);
+      const edge = THREE.MathUtils.smoothstep(HALF_W - Math.abs(t.x), 0, 1.6);
+      t.mesh.rotation.set(-(1 - t.up) * Math.PI * 0.5, (1 - edge) * Math.PI * 0.5, Math.sin(this.t * 3 + t.x * 1.5) * 0.09);
+      t.mesh.visible = t.up > 0.02 && edge > 0.02;
+    }
+    const fall = this.birdFall;
+    if (fall) {
+      fall.t += dt;
+      const m = this.bird.mesh;
+      m.position.set(fall.x + fall.dir * fall.t * 2, fall.y + 2 * fall.t - 9 * fall.t * fall.t, WALL_Z + 0.3);
+      m.rotation.z = fall.t * 9 * fall.dir;
+      m.scale.setScalar(Math.max(0.01, 1 - fall.t * 1.2));
+      if (fall.t > 0.8) {
+        this.birdFall = null;
+        m.scale.setScalar(1);
+        m.rotation.z = 0;
+        if (this.bird.down === Infinity) m.visible = false;
+      }
     }
     for (const [p, rig] of this.rigs) {
       rig.reticle.position.copy(rig.aim);
