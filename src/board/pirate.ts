@@ -685,11 +685,12 @@ function theSea(s: Site): void {
     const splash = new THREE.Mesh(splashGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false }));
     const d = dolphin();
     s.scene.add(d, splash);
-    anim.dolphins.push({ obj: d, splash, offset: i * 0.45 });
+    anim.dolphins.push({ obj: d, splash, offset: i * 0.32 });
   }
   anim.turtle = turtle();
   s.scene.add(anim.turtle.group);
-  const schools = [[-7.5, -5.5, 1.6], [-3.5, 9.6, 1.3], [8.8, 0.8, 1.2], [-20, -4.5, 1.7], [8.4, 12.2, 1.5], [20.5, -8.6, 1.2]].map(([x, z, r], i) => ({ x, z, r, n: 9, speed: (i % 2 ? -1 : 1) * (0.5 + i * 0.05) }));
+  // Each loop stays over water deep enough to cover the fish at low tide.
+  const schools = [[-7.5, -5, 1.6], [-3.5, 10.6, 1.3], [8.8, -1.9, 1.1], [-17.5, -4.5, 1.7], [7.9, 12.2, 1.5], [19.5, -8.6, 1.2]].map(([x, z, r], i) => ({ x, z, r, n: 9, speed: (i % 2 ? -1 : 1) * (0.5 + i * 0.05) }));
   const fish = swarm('fish', fishModel, schools.flatMap((sc, k) => Array.from({ length: sc.n }, () => ({ x: 0, y: 0, z: 0, s: 1, tint: [0xff8a1c, 0xffd23f, 0x3fb8ff][k % 3] }))), { shadow: false });
   fish.frustumCulled = false;
   s.scene.add(fish);
@@ -794,6 +795,23 @@ const fv = new THREE.Vector3();
 const fs1 = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
+/** The dolphins' loop: an oval of open water, with a leap on each long side. */
+const DOLPHIN = { x: 20, z: 20.6, rx: 6.5, rz: 1.3, speed: 0.5, depth: 0.8, peak: 2, window: 0.5, cross: 0 };
+DOLPHIN.cross = Math.sqrt(1 - DOLPHIN.depth / (DOLPHIN.depth + DOLPHIN.peak));
+const dv0 = new THREE.Vector3();
+const dv1 = new THREE.Vector3();
+
+function dolphinAt(t: number, offset: number, sea: number, out: THREE.Vector3): THREE.Vector3 {
+  const D = DOLPHIN;
+  const a = D.speed * t - offset;
+  const r = 1 - offset * 0.06;
+  // Distance into the nearest leap, -1 to 1 across it.
+  const near = Math.round((a / Math.PI - 0.5)) * Math.PI + Math.PI / 2;
+  const u = (a - near) / D.window;
+  const leap = Math.abs(u) < 1 ? (D.depth + D.peak) * (1 - u * u) : 0;
+  return out.set(D.x + Math.cos(a) * D.rx * r, sea - D.depth + leap + Math.sin(t * 1.3 + offset * 3) * 0.06, D.z + Math.sin(a) * D.rz * r);
+}
+
 function updateScenery(t: number): void {
   const sea = SEA_LOW + (SEA_HIGH - SEA_LOW) * anim.level;
   const drop = sea - SEA_HIGH;
@@ -822,21 +840,17 @@ function updateScenery(t: number): void {
     s.group.rotation.x = Math.sin(t * 0.9 + 1) * 0.022;
     s.group.rotation.z = Math.sin(t * 0.7) * 0.014;
     s.wheel.rotation.x = Math.sin(t * 0.5) * 0.8;
-    // A volley every nine seconds; the smoke shows for the first two.
-    const k = t % 9;
-    s.smoke.group.visible = k < 2;
-    s.smoke.update(k * 0.5);
+    // A volley every nine seconds; the smoke billows out and fades.
+    s.smoke.group.visible = s.smoke.burst((t % 9) * 0.6);
     s.parrot.rotation.y = 0.6 + Math.sin(t * 0.8) * 0.5;
     for (const l of s.lanterns) l.material.opacity = 0.42 + Math.sin(t * 3 + l.position.z) * 0.08;
   }
   // The fort answers a few seconds later, from a different gun each time.
   if (anim.gunSmoke && anim.guns.length) {
-    const k = (t + 4.5) % 9;
     const gun = anim.guns[Math.floor((t + 4.5) / 9) % anim.guns.length];
     anim.gunSmoke.group.position.copy(gun.at);
     anim.gunSmoke.group.rotation.y = gun.yaw;
-    anim.gunSmoke.group.visible = k < 2;
-    anim.gunSmoke.update(k * 0.5);
+    anim.gunSmoke.group.visible = anim.gunSmoke.burst(((t + 4.5) % 9) * 0.6);
   }
   if (anim.beam) anim.beam.rotation.y = t * 0.6;
   if (anim.shark) {
@@ -908,34 +922,38 @@ function updateScenery(t: number): void {
     anim.kraken.group.position.y = sea - 5.4 + e * 5;
     if (up > 0) anim.kraken.update(t);
   }
-  // Dolphins leap across the southern channel in pairs, from a new spot each time.
+  // A pair of dolphins laps the open water south-east of the palm islet,
+  // just under the surface, and leaps clear on each long side of the loop.
+  // They never leave, so none ever pops in or out of view.
   for (const d of anim.dolphins) {
-    const period = 5;
-    const lt = t / period + d.offset * 0.08;
-    const n = Math.floor(lt);
-    const k = (lt - n) * period;
-    const dur = 1.3;
-    const dir = n % 2 ? -1 : 1;
-    const sx = 3 + (n % 3) * 1.4 + d.offset * 2.2 * dir - (dir < 0 ? -5 : 0);
-    const sz = 16.5 + (n % 2) * 0.8 + d.offset * 1.4;
-    d.obj.visible = k < dur;
-    if (k < dur) {
-      const u = k / dur;
-      d.obj.position.set(sx + dir * u * 5, sea - 0.4 + 2.3 * 4 * u * (1 - u), sz);
-      d.obj.rotation.set(-Math.atan((2.3 * 4 * (1 - 2 * u)) / 5), dir > 0 ? Math.PI / 2 : -Math.PI / 2, 0, 'YXZ');
+    const at = (time: number, out: THREE.Vector3) => dolphinAt(time, d.offset, sea, out);
+    at(t, dv0);
+    at(t + 0.03, dv1).sub(dv0);
+    d.obj.position.copy(dv0);
+    d.obj.rotation.set(-Math.atan2(dv1.y, Math.hypot(dv1.x, dv1.z)), Math.atan2(dv1.x, dv1.z), 0, 'YXZ');
+    // Splash rings where it breaks the surface and where it dives back in.
+    const lap = DOLPHIN.speed * t - d.offset;
+    let sk = -1;
+    for (const c of [0.5, 1.5]) {
+      for (const edge of [-1, 1]) {
+        const cross = c * Math.PI + edge * DOLPHIN.window * DOLPHIN.cross;
+        const since = (lap - cross - Math.floor((lap - cross) / (Math.PI * 2)) * Math.PI * 2) / DOLPHIN.speed;
+        if (since < 0.6 && (sk < 0 || since < sk)) {
+          sk = since;
+          dolphinAt((cross + d.offset) / DOLPHIN.speed, d.offset, sea, dv1);
+          d.splash.position.set(dv1.x, sea + 0.03, dv1.z);
+        }
+      }
     }
-    // Splash rings where it leaves and re-enters the water.
-    const sk = k < 0.6 ? k : k > dur - 0.1 && k < dur + 0.6 ? k - (dur - 0.1) : -1;
     d.splash.visible = sk >= 0;
     if (sk >= 0) {
-      d.splash.position.set(sx + (k < 0.6 ? 0.3 : 4.7) * dir, sea + 0.03, sz);
       d.splash.scale.setScalar(0.6 + sk * 2.5);
-      (d.splash.material as THREE.MeshBasicMaterial).opacity = 1 - sk / 0.6;
+      (d.splash.material as THREE.MeshBasicMaterial).opacity = Math.min(1, sk * 12) * (1 - sk / 0.6);
     }
   }
   if (anim.turtle) {
     const a = t * 0.22;
-    anim.turtle.group.position.set(-6.4 + Math.cos(a) * 1.5, sea - 0.1 + Math.sin(t * 1.2) * 0.04, 10.4 + Math.sin(a) * 1);
+    anim.turtle.group.position.set(-6.4 + Math.cos(a) * 1.5, sea - 0.1 + Math.sin(t * 1.2) * 0.04, 11.4 + Math.sin(a) * 1);
     anim.turtle.group.rotation.y = -a;
     for (const f of anim.turtle.flippers) f.rotation.z = Math.sin(t * 3 + (f.userData.side as number)) * 0.4 * (f.userData.side as number);
   }

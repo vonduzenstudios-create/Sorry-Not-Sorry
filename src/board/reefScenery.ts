@@ -305,13 +305,14 @@ interface School {
   count: number;
 }
 
+// Each loop clears the houses, castle and rocks below it (kelp they may weave through).
 const SCHOOLS: School[] = [
-  { c: [-8, 7.4, -18.5], rx: 9, rz: 1.6, speed: 0.22, look: 0, count: 14 },
-  { c: [13, 7.8, -18.5], rx: 8, rz: 1.8, speed: -0.24, look: 2, count: 13 },
+  { c: [-8, 10.8, -17.5], rx: 9, rz: 1.6, speed: 0.22, look: 0, count: 14 },
+  { c: [13, 9.8, -13.5], rx: 8, rz: 1.8, speed: -0.24, look: 2, count: 13 },
   { c: [-28, 3.5, 2], rx: 3.5, rz: 6, speed: 0.3, look: 1, count: 14 },
   { c: [28.8, 3, 0], rx: 2.4, rz: 6, speed: -0.3, look: 3, count: 12 },
-  { c: [9.6, 0.4, 3], rx: 4.6, rz: 2.4, speed: 0.4, look: 0, count: 10 },
-  { c: [-15, -2.4, 9.4], rx: 7, rz: 1, speed: 0.26, look: 3, count: 12 },
+  { c: [9.6, 1, 7.2], rx: 6, rz: 1.5, speed: 0.4, look: 0, count: 10 },
+  { c: [-15, -2.4, 12.4], rx: 7, rz: 1, speed: 0.26, look: 3, count: 12 },
 ];
 
 interface Bubble {
