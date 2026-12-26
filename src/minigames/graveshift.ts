@@ -635,6 +635,8 @@ class GraveyardShift extends Minigame {
       s.life -= dt;
       s.mesh.position.addScaledVector(s.vel, dt);
       s.mesh.rotation.y += dt * 20;
+      // Spent candy shrinks away at the end of its throw instead of blinking out.
+      s.mesh.scale.setScalar(Math.max(0.05, Math.min(1, s.life / 0.15)));
       let hit = s.life <= 0;
       for (const z of this.zombies) {
         if (hit) break;

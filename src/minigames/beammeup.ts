@@ -32,6 +32,8 @@ class BeamMeUp extends Minigame {
   private chasing: MinigamePlayer | null = null;
   private wobble = new THREE.Vector3();
   private wobbleIn = 0;
+  /** Looks only: the beam widens on and narrows off instead of blinking. */
+  private beamK = 0;
   private board!: HTMLDivElement;
 
   private get solo(): MinigamePlayer {
@@ -161,7 +163,6 @@ class BeamMeUp extends Minigame {
     }
     this.ufo.rotation.y += dt * 2;
     this.ufo.position.y = UFO_Y + Math.sin(this.t * 3) * 0.15;
-    this.saucer.beam.visible = this.beamOn;
     solo.character.pose = this.beamOn ? 'cheer' : 'idle';
 
     for (const r of this.runners) {
@@ -208,6 +209,10 @@ class BeamMeUp extends Minigame {
     super.animate(dt);
     this.scenery(this.t);
     this.saucer.update(this.t, this.beamOn);
+    const on = this.beamOn && !this.winners;
+    this.beamK = on ? Math.min(1, this.beamK + dt * 12) : Math.max(0, this.beamK - dt * 9);
+    this.saucer.beam.visible = this.beamK > 0.02;
+    this.saucer.beam.scale.set(this.beamK, 1, this.beamK);
     this.shadow.position.set(this.ufo.position.x, 0.06, this.ufo.position.z);
     // Bits of straw float up the beam.
     if (this.beamOn && !this.winners) this.motes.burst(this.shadow.position, [0xffe08a, 0xb0ffd8], 1, { speed: 0.3, up: 1, life: 0.9, size: 0.05, spread: BEAM_R });
