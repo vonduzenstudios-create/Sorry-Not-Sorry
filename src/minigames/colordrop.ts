@@ -497,7 +497,7 @@ class ColorDrop extends Minigame {
         const y = t.mesh.position.y;
         t.mesh.position.copy(t.home);
         // Rise from wherever it fell to, so nothing blinks into place.
-        t.mesh.userData.from = y < t.home.y - 0.01 ? Math.max(y, -14) : undefined;
+        t.mesh.userData.from = y < t.home.y - 0.01 ? y : undefined;
         if (y < t.home.y - 0.01) t.mesh.position.y = t.mesh.userData.from as number;
       }
       this.crumble();
