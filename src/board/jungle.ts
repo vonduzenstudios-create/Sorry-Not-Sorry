@@ -330,7 +330,7 @@ function buildStage(scene: THREE.Scene, map: JungleMap): Stage {
   const inTemple = (x: number, z: number, pad: number) => Math.abs(x - tx) < ruins.TIERS[0].w / 2 + pad && z < tz - 1 && z > tz - 16;
   const blocked = (x: number, z: number, r: number) =>
     land.trail(x, z) < 1.5 + r || shore(x, z) < 0.15 + r || pavedDist(x, z) < r || z < cliffLine(x) + 1 + r || inTemple(x, z, 0.4 + r) || nearSlide(x, z) || zones.some(([a, b, q]) => Math.hypot(x - a, z - b) < q + r);
-  /** True when something `h` tall at (x, z) would hide a space from the camera, which always looks from the south. */
+  /** True when something `h` tall at (x, z) would hide a space from the camera, which always looks from the south. Pass the largest size it can grow to. */
   const hides = (x: number, z: number, w: number, h: number) => spaces.some((s) => Math.abs(s.pos.x - x) < w + 0.8 && z > s.pos.z - 0.5 && z - s.pos.z < (h - s.pos.y) * 0.95 + 0.6);
   const pick = (count: number, extent: number, r: number, w = 0, h = 0) => scatter(rand, spaces, { count, extent, clearance: 1.6 + r, reject: (x, z) => blocked(x, z, r) || (h > 0 && hides(x, z, w, h)) });
   const grow = (key: string, build: () => Model, at: [number, number][], size: [number, number], mat: THREE.Material, room: number, shade: number, shadow = true) => {
@@ -349,18 +349,18 @@ function buildStage(scene: THREE.Scene, map: JungleMap): Stage {
   // Giants round the rim, thick enough to close the map in.
   const trees = [0, 1, 2].map((k) => () => flora.canopyTree(k));
   for (let k = 0; k < 3; k++) {
-    grow(`tree${k}`, trees[k], pick(24, 44, 1.1, 2.9, 6.2), [0.95, 1.4], crowns, 1.25, 2.2);
+    grow(`tree${k}`, trees[k], pick(24, 44, 1.1, 2.9 * 1.4, 6.2 * 1.4), [0.95, 1.4], crowns, 1.25, 2.2);
   }
   // A few hand-placed ones frame the usual camera view.
-  for (const [x, z, k] of [[-31, -8, 0], [31.5, -9, 1], [-31, 9, 2], [32, 13, 0], [24, -15, 2], [-27, -14, 1], [12, -21, 0], [-10.5, -21, 2]]) if (!blocked(x, z, 0.6)) grow(`tree${k}`, trees[k], [[x, z]], [1.1, 1.35], crowns, 1.25, 2.2);
+  for (const [x, z, k] of [[-31, -8, 0], [31.5, -9, 1], [-31, 9, 2], [32, 13, 0], [24, -15, 2], [-27, -14, 1], [12, -21, 0], [-10.5, -21, 2]]) if (!blocked(x, z, 0.6) && !hides(x, z, 2.9 * 1.35, 6.2 * 1.35)) grow(`tree${k}`, trees[k], [[x, z]], [1.1, 1.35], crowns, 1.25, 2.2);
   for (let x = -43; x < 42; x += 2.6 + rand() * 1.4) {
     if (Math.abs(x - FALLS_X) < 3.4) continue;
     const k = Math.floor(rand() * 3);
     kit.plant(`tree${k}`, trees[k], crowns, [{ x, z: cliffLine(x) - 3.6 - rand() * 2.5, y: CLIFF_TOP - 0.5, ry: rand() * 6, s: 0.8 + rand() * 0.45 }]);
   }
   kit.plant('tree1', trees[1], crowns, [{ x: 19.2, y: ruins.TOWER_TOP - 1.2, z: -13, s: 0.72 }]);
-  for (let k = 0; k < 2; k++) grow(`palm${k}`, () => flora.palm(k), pick(9, 34, 0.5, 1.4, 4.2), [0.85, 1.1], leaves, 0.7, 1.3);
-  grow('bamboo', flora.bamboo, pick(12, 38, 0.6, 0.9, 3.8), [0.85, 1.15], leaves, 0.7, 0.9);
+  for (let k = 0; k < 2; k++) grow(`palm${k}`, () => flora.palm(k), pick(9, 34, 0.5, 1.4 * 1.1, 4.2 * 1.1), [0.85, 1.1], leaves, 0.7, 1.3);
+  grow('bamboo', flora.bamboo, pick(12, 38, 0.6, 0.9 * 1.15, 3.8 * 1.15), [0.85, 1.15], leaves, 0.7, 0.9);
   for (let k = 0; k < 2; k++) grow(`banana${k}`, () => flora.banana(k), pick(20, 36, 0.55, 0.9, 1.9), [0.8, 1.2], leaves, 0.75, 0.9);
   grow('log', flora.fallenLog, pick(5, 28, 1.2, 1.4, 1), [0.9, 1.15], leaves, 1.2, 1.1);
   grow('ear', flora.elephantEar, pick(34, 34, 0.45, 0.6, 1), [0.75, 1.15], leaves, 0.6, 0.6);
@@ -433,8 +433,10 @@ function buildStage(scene: THREE.Scene, map: JungleMap): Stage {
   }
   ([[0xe2352b, 0x1f7fd0, 0xf6e7c8], [0x1c6fd6, 0xf7b51e, 0x2a2430], [0x35a84a, 0xe8452e, 0xf3c13a], [0xf4c21f, 0x2aa7a0, 0x2a2430]] as const).forEach(([body, wing, beak], i) => {
     const b = bird(body, wing, beak);
+    // Small and well below the lens, so a fly-past never fills the screen.
+    b.group.scale.setScalar(0.6);
     scene.add(b.group);
-    life.birds.push({ ...b, cx: [-16, 15, 0, 24][i], cz: [-10, -8, 6, 8][i], r: 5 + i * 2, y: 6.5 + i, speed: [-0.35, 0.3, 0.24, -0.28][i], phase: i * 1.7 });
+    life.birds.push({ ...b, cx: [-16, 15, 0, 24][i], cz: [-10, -8, 6, 8][i], r: 5 + i * 2, y: 7.6 + i * 0.6, speed: [-0.35, 0.3, 0.24, -0.28][i], phase: i * 1.7 });
   });
   [0x2f8fff, 0xffa01e, 0xf04c8c, 0x9a62f0, 0xffe04a].forEach((c, k) => {
     for (let i = 0; i < 3; i++) {

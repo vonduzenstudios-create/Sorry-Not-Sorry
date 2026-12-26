@@ -597,7 +597,7 @@ function buildScenery(scene: THREE.Scene, map: MountainLayout): Live {
     const b = bird([0x2f5fb8, 0xb8433f, 0x2f5fb8][i], [0x1d3f86, 0x7e2a2e, 0x1d3f86][i], Palette.yellow);
     b.group.scale.setScalar(0.55);
     scene.add(b.group);
-    return { ...b, cx: [-9, 13, 0][i], cz: [6, -6, -16][i], r: 6 + i * 2, y: [9, 14, 20][i], speed: [0.34, -0.27, 0.22][i], phase: i * 2 };
+    return { ...b, cx: [-9, 13, 0][i], cz: [6, -6, -16][i], r: 6 + i * 2, y: [9, 13.5, 17.5][i], speed: [0.34, -0.27, 0.22][i], phase: i * 2 };
   });
   const snow = snowfall(rand, dot);
   scene.add(snow);
@@ -690,13 +690,14 @@ function updateScenery(a: Live, t: number): void {
   {
     const k = t % 20;
     const out = THREE.MathUtils.smoothstep(Math.min(k * 0.55, (9 - k) * 0.8), 0, 1);
-    a.yeti.visible = out > 0.01;
-    a.yeti.position.set(9.05, T2 + 0.05 + Math.abs(Math.sin(t * 5)) * 0.06 * (out < 1 ? 1 : 0), -8.7 + out * 2.05);
+    // Between visits it waits just inside, in the gloom, rather than vanishing.
+    const moving = out > 0.01 && out < 1;
+    a.yeti.position.set(9.05, T2 + 0.05 + Math.abs(Math.sin(t * 5)) * 0.06 * (moving ? 1 : 0), -8.7 + out * 2.05);
     const arms = a.yeti.userData.arms as THREE.Object3D[];
     const wave = k > 2.4 && k < 7;
     arms[1].rotation.z = wave ? 2.3 + Math.sin(t * 9) * 0.35 : 0.15;
     arms[0].rotation.z = -0.15;
-    a.yeti.rotation.z = Math.sin(t * (out < 1 ? 5 : 1.5)) * 0.05;
+    a.yeti.rotation.z = Math.sin(t * (moving ? 5 : 1.5)) * (moving ? 0.05 : 0.025);
   }
 
   a.banner.rotation.y = Math.sin(t * 0.8) * 0.18 - 0.1;
