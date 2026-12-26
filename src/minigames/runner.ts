@@ -198,6 +198,8 @@ export class MinigameRunner {
 
     this.clock = document.createElement('div');
     this.clock.className = 'mg-clock panel';
+    // Filled in now, so it doesn't show as an empty pill for its first frame.
+    this.clock.textContent = String(Math.ceil(mg.timeLimit));
     overlay.appendChild(this.clock);
     if (practice) {
       const tag = document.createElement('div');

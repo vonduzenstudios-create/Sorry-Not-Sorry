@@ -8,6 +8,9 @@ import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 const HEX = 1.25;
 const RINGS = 3;
 const SPEED = 5.2;
+const RISE_TIME = 0.8;
+/** Where dropped hexes rest, well under the honey. */
+const SUNK_Y = -9;
 const COLORS = [
   { name: 'Mint', hex: 0x16a672 },
   { name: 'Peach', hex: 0xff6f45 },
@@ -20,6 +23,8 @@ interface Tile {
   cap: THREE.Mesh;
   home: THREE.Vector3;
   color: number;
+  /** Height a hex starts its rise from. */
+  from: number;
 }
 
 type Phase = 'call' | 'drop' | 'rise';
@@ -52,7 +57,7 @@ class HexHop extends Minigame {
         mesh.add(waxCup(HEX), cap);
         mesh.position.set(x, -0.25, z);
         this.scene.add(mesh);
-        this.tiles.push({ mesh, cap, home: mesh.position.clone(), color: 0 });
+        this.tiles.push({ mesh, cap, home: mesh.position.clone(), color: 0, from: 0 });
       }
     }
     this.paint();
@@ -66,7 +71,7 @@ class HexHop extends Minigame {
   }
 
   /** Random colors, but every color appears a fair number of times. */
-  private paint(): void {
+  private paint(now = true): void {
     const order = this.tiles.map((_, i) => i % COLORS.length);
     for (let i = order.length - 1; i > 0; i--) {
       const j = this.game.rng.int(0, i);
@@ -74,7 +79,8 @@ class HexHop extends Minigame {
     }
     this.tiles.forEach((t, i) => {
       t.color = order[i];
-      t.cap.geometry = this.glazes[t.color];
+      // Standing hexes change glaze halfway through their flip.
+      if (now || t.from < -0.5) t.cap.geometry = this.glazes[t.color];
     });
   }
 
@@ -138,8 +144,23 @@ class HexHop extends Minigame {
       for (const t of this.tiles) {
         if (t.color === this.called) continue;
         const was = t.mesh.position.y;
-        t.mesh.position.y -= 18 * dt;
+        // Sinks out of sight in the honey and waits there to come back up.
+        t.mesh.position.y = Math.max(SUNK_Y, was - 18 * dt);
         if (was > HONEY_Y && t.mesh.position.y <= HONEY_Y) this.plop(t.home, 5);
+      }
+    } else {
+      // Sunk hexes float back up with their new glaze; the rest flip over to show theirs.
+      const k = 1 - Math.max(0, this.phaseTime) / RISE_TIME;
+      const ease = 1 - (1 - k) ** 3;
+      for (const t of this.tiles) {
+        if (t.from < -0.5) {
+          const was = t.mesh.position.y;
+          t.mesh.position.y = t.from + (t.home.y - t.from) * ease;
+          if (was <= HONEY_Y && t.mesh.position.y > HONEY_Y) this.plop(t.home, 4);
+        } else {
+          t.cap.scale.setScalar(Math.max(0.05, Math.abs(Math.cos(Math.min(1, k * 2.5) * Math.PI))));
+          if (k * 2.5 >= 0.5 && t.cap.geometry !== this.glazes[t.color]) t.cap.geometry = this.glazes[t.color];
+        }
       }
     }
 
@@ -161,7 +182,7 @@ class HexHop extends Minigame {
     // Anyone off the grid falls too.
     for (const p of this.alive) {
       const t = this.tileUnder(p.character.position);
-      if (!t || (this.phase !== 'call' && t.mesh.position.y < -0.8)) this.drop(p);
+      if (!t || (this.phase === 'drop' && t.mesh.position.y < -0.8)) this.drop(p);
     }
     if (this.alive.length <= 1 && this.players.length > 1) this.finish(this.alive);
   }
@@ -203,9 +224,9 @@ class HexHop extends Minigame {
       }
     } else {
       this.phase = 'rise';
-      this.phaseTime = 0.8;
-      for (const t of this.tiles) t.mesh.position.copy(t.home);
-      this.paint();
+      this.phaseTime = RISE_TIME;
+      for (const t of this.tiles) t.from = t.mesh.position.y;
+      this.paint(false);
     }
   }
 
