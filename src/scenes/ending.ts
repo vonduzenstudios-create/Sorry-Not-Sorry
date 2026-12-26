@@ -9,8 +9,8 @@ import { easeInOut, easeOutBack, linear, Tasks } from '../core/tasks';
 import { addLights, skyDome } from '../render/environment';
 import { css, Palette } from '../render/palette';
 import { makeStar } from '../render/props';
-import { toonMesh } from '../render/toon';
 import type { PlayerStats } from './board';
+import { ARCH_STAR, buildEndingStage, PODIUM } from './endingStage';
 import { TitleScene } from './title';
 
 /** What the board hands to the ending: one entry per seat. */
@@ -51,13 +51,10 @@ const BONUSES: Bonus[] = [
 ];
 
 /** Line-up x positions and podium spots by finishing place (1st..4th). */
-const LINEUP_X = [-4.2, -1.4, 1.4, 4.2];
-const PODIUM = [
-  { x: 0, h: 1.8 },
-  { x: -2.6, h: 1.2 },
-  { x: 2.6, h: 0.7 },
-  { x: 5.3, h: 0 },
-];
+const LINEUP_X = [-3.9, -1.3, 1.3, 3.9];
+/** Camera framings: the line-up, and pulled up so the podium clears the stats table. */
+const SHOT_LINEUP = { y: 4.0, z: 14.5, look: 2.25 };
+const SHOT_STATS = { y: 3.4, z: 17.5, look: 0.7 };
 const CONFETTI_COLORS = [Palette.coral, Palette.violet, Palette.green, Palette.yellow, Palette.sky, Palette.rose];
 
 /**
@@ -73,6 +70,8 @@ export class EndingScene implements Scene {
   private cards: HTMLDivElement[] = [];
   private title!: HTMLDivElement;
   private podium = new THREE.Group();
+  private bulbs: THREE.Sprite[] = [];
+  private shot = { ...SHOT_LINEUP };
   private confetti: THREE.InstancedMesh | null = null;
   private bits: { pos: THREE.Vector3; vel: THREE.Vector3; rot: THREE.Euler; spin: THREE.Vector3 }[] = [];
   private t = 0;
@@ -94,8 +93,7 @@ export class EndingScene implements Scene {
       this.characters.push(c);
     });
 
-    this.camera.position.set(0, 4.2, 14);
-    this.camera.lookAt(0, 1.7, 0);
+    this.placeCamera();
     game.renderer.setView(this.scene, this.camera);
 
     this.title = game.ui.add('end-title panel');
@@ -122,53 +120,11 @@ export class EndingScene implements Scene {
   }
 
   private buildStage(): void {
-    const floor = toonMesh(new THREE.CylinderGeometry(9, 9.4, 0.6, 64), Palette.lavender, { outline: 0.06 });
-    floor.position.y = -0.3;
-    const rim = toonMesh(new THREE.TorusGeometry(9, 0.16, 10, 64), Palette.cream, { outline: 0.03 });
-    rim.rotation.x = Math.PI / 2;
-    this.scene.add(floor, rim);
-
-    // Back arch with a big star on top.
-    const arch = toonMesh(new THREE.TorusGeometry(5.8, 0.45, 14, 48, Math.PI), Palette.rose, { outline: 0.05 });
-    arch.position.set(0, 0, -4);
-    this.scene.add(arch);
-    const star = makeStar(1.2);
-    star.position.set(0, 6.4, -4);
-    star.userData.spin = true;
-    this.scene.add(star);
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 8) * Math.PI;
-      const bulb = toonMesh(new THREE.SphereGeometry(0.22, 12, 8), i % 2 ? Palette.yellow : Palette.cream, { outline: 0.02, emissive: 0x332200 });
-      bulb.position.set(Math.cos(a) * 5.8, Math.sin(a) * 5.8, -3.55);
-      this.scene.add(bulb);
-    }
-
-    // Podium blocks, hidden until the reveal.
-    const colors = [Palette.yellow, 0xd8dbe8, 0xe8b48a];
-    PODIUM.slice(0, 3).forEach((spot, i) => {
-      const block = toonMesh(new THREE.BoxGeometry(2.2, spot.h, 2), colors[i], { outline: 0.05 });
-      block.position.set(spot.x, spot.h / 2, 0);
-      const label = this.numberPlate(i + 1);
-      label.position.set(spot.x, spot.h / 2, 1.01);
-      this.podium.add(block, label);
-    });
-    this.podium.scale.set(1, 0.01, 1);
-    this.podium.visible = false;
-    this.scene.add(this.podium);
-  }
-
-  private numberPlate(n: number): THREE.Mesh {
-    const c = document.createElement('canvas');
-    c.width = c.height = 128;
-    const g = c.getContext('2d')!;
-    g.fillStyle = '#2b2440';
-    g.font = '900 96px system-ui, sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(String(n), 64, 70);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
+    const stage = buildEndingStage();
+    this.scene.add(stage.root);
+    this.podium = stage.podium;
+    this.bulbs = stage.bulbs;
+    stage.star.userData.spin = true;
   }
 
   private renderCard(i: number, extra = ''): void {
@@ -246,7 +202,7 @@ export class EndingScene implements Scene {
   private async flyStar(i: number): Promise<void> {
     const star = makeStar(0.6);
     this.scene.add(star);
-    const from = new THREE.Vector3(0, 6.4, -4);
+    const from = ARCH_STAR.clone();
     const to = this.characters[i].position.clone().add(new THREE.Vector3(0, 2.3, 0));
     await this.tasks.tween(
       0.9,
@@ -277,7 +233,7 @@ export class EndingScene implements Scene {
       order.map((seat, place) => {
         const c = this.characters[seat];
         const spot = PODIUM[place];
-        return this.hopTo(c, new THREE.Vector3(spot.x, spot.h, place === 3 ? 0.9 : 0), place * 0.15);
+        return this.hopTo(c, new THREE.Vector3(spot.x, spot.h + 0.08, spot.z), place * 0.15);
       }),
     );
 
@@ -295,7 +251,15 @@ export class EndingScene implements Scene {
     this.setTitle(`<div class="big">${names} win${winners.length === 1 ? 's' : ''}!</div><div>Sorry... not sorry!</div>`);
     await this.tasks.sleep(2.4);
 
-    // Stats card replaces the little name cards.
+    // Stats card replaces the little name cards; the camera rises so the podium stays in view above it.
+    for (const card of this.cards) card.classList.add('leaving');
+    const from = { ...this.shot };
+    void this.tasks.tween(1.2, (k) => {
+      this.shot.y = from.y + (SHOT_STATS.y - from.y) * k;
+      this.shot.z = from.z + (SHOT_STATS.z - from.z) * k;
+      this.shot.look = from.look + (SHOT_STATS.look - from.look) * k;
+    }, easeInOut);
+    await this.tasks.sleep(0.3);
     for (const card of this.cards) card.remove();
     const panel = this.game.ui.add('end-stats panel');
     const head = ['', '★', '●', 'Minigame ●', 'Minigames won', 'Peak ●', 'Spark spaces', 'Items used'];
@@ -376,8 +340,14 @@ export class EndingScene implements Scene {
       this.confetti.instanceMatrix.needsUpdate = true;
     }
 
-    // Gentle camera sway.
-    this.camera.position.x = Math.sin(this.t * 0.3) * 1.2;
-    this.camera.lookAt(0, 1.7, 0);
+    // Marquee bulbs chase round the arch.
+    this.bulbs.forEach((b, i) => (b.material.opacity = 0.25 + 0.55 * Math.max(0, Math.sin(this.t * 5 - i * 0.9))));
+    this.placeCamera();
+  }
+
+  /** Current framing plus a gentle sway. */
+  private placeCamera(): void {
+    this.camera.position.set(Math.sin(this.t * 0.3) * 0.8, this.shot.y, this.shot.z);
+    this.camera.lookAt(0, this.shot.look, 0);
   }
 }
