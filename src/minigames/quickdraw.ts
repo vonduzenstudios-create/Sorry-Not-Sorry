@@ -137,6 +137,11 @@ class QuickDraw extends Minigame {
       .join('');
   }
 
+  /** How fast a press this frame really was: a human's press counts as on the frame itself. */
+  private reaction(p: MinigamePlayer): number {
+    return p.controller ? -1 : (p.data.react as number);
+  }
+
   private pressed(p: MinigamePlayer): boolean {
     if (p.controller) return p.controller.pressed('a');
     if (this.phase === 'wait') return (p.data.jumpGun as number) > 0 && this.timer >= (p.data.jumpGun as number);
@@ -160,6 +165,7 @@ class QuickDraw extends Minigame {
       this.game.audio.play('boom');
     }
 
+    const drew: MinigamePlayer[] = [];
     for (const p of this.players) {
       if (this.fouled.has(p) || !this.pressed(p)) continue;
       if (this.phase === 'wait') {
@@ -169,11 +175,10 @@ class QuickDraw extends Minigame {
         p.character.setExpression('sad');
         this.game.audio.play('back');
         if (this.fouled.size === this.players.length) return this.endRound(null);
-      } else {
-        this.endRound(p);
-        return;
-      }
+      } else drew.push(p);
     }
+    // Several on the same frame: the quickest hand takes it, not the lowest seat.
+    if (drew.length) this.endRound(drew.reduce((a, b) => (this.reaction(b) < this.reaction(a) ? b : a)));
   }
 
   private endRound(winner: MinigamePlayer | null): void {

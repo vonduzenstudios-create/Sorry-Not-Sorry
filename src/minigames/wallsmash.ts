@@ -340,7 +340,8 @@ class WallSmash extends Minigame {
     this.left = BLOCKS[Math.min(this.wave, BLOCKS.length - 1)];
     this.phase = 'build';
     this.phaseT = 0;
-    this.wall.position.set(0, 0, WALL_START);
+    // After the first, each wall rises out of the floor at the far end, just as the last one sank.
+    this.wall.position.set(0, this.wave > 0 ? -(WALL_H + 1) : 0, WALL_START);
     this.cpuDrop = this.game.rng.range(0.3, 0.7);
     this.lateZ = CUTOFF - this.game.rng.range(0.2, 3);
     this.renderScore();
@@ -435,7 +436,9 @@ class WallSmash extends Minigame {
     }
 
     if (this.phase === 'build') {
+      this.wall.position.y = Math.min(0, this.wall.position.y + dt * 9);
       if (this.phaseT >= BUILD) {
+        this.wall.position.y = 0;
         this.phase = 'push';
         this.phaseT = 0;
         this.game.audio.play('dice');
