@@ -39,6 +39,8 @@ export class Character extends THREE.Group {
   private t = Math.random() * 10;
   private phase = 0;
   private landSquash = 0;
+  /** Yaw being turned toward by `turnTo`, or null when nothing is steering. */
+  private facing: number | null = null;
 
   constructor(def: CharacterDef) {
     super();
@@ -53,6 +55,22 @@ export class Character extends THREE.Group {
     this.face.set(e);
   }
 
+  /**
+   * Turns to face `yaw` over a few frames instead of snapping. Setting
+   * `rotation.y` directly still works and cancels nothing; the turn just
+   * ends when it gets there.
+   */
+  turnTo(yaw: number): void {
+    this.facing = yaw;
+  }
+
+  /** Turns toward a world point on the ground plane. */
+  faceToward(x: number, z: number): void {
+    const dx = x - this.position.x;
+    const dz = z - this.position.z;
+    if (dx * dx + dz * dz > 1e-6) this.turnTo(Math.atan2(dx, dz));
+  }
+
   /** Brief squash when landing from a jump. */
   land(): void {
     this.landSquash = 1;
@@ -61,6 +79,17 @@ export class Character extends THREE.Group {
   update(dt: number): void {
     this.t += dt;
     this.face.update(dt);
+    if (this.facing !== null) {
+      // Shortest way round, so a turn never spins the long way.
+      let d = this.facing - this.rotation.y;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      if (Math.abs(d) < 0.01) {
+        this.rotation.y = this.facing;
+        this.facing = null;
+      } else {
+        this.rotation.y += d * (1 - Math.exp(-dt * 16));
+      }
+    }
     const r = this.rig;
     const t = this.t;
     const ease = 1 - Math.exp(-dt * 14);
