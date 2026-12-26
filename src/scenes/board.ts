@@ -97,7 +97,8 @@ interface BoardSnapshot {
   rng: number;
   starSpace: number;
   roundColors: ('blue' | 'red')[];
-  lastMinigame: string;
+  /** Minigames played so far this game, oldest first. */
+  played: string[];
   lastFive: boolean;
   players: { spaceId: number; coins: number; stars: number; item: ItemId | null; hp: number; status: Status; stats: PlayerStats }[];
   piles: CoinPile[];
@@ -147,7 +148,7 @@ export class BoardScene implements Scene {
   private runner!: MinigameRunner;
   /** Color each player landed on this round; decides the minigame type. */
   private roundColors: ('blue' | 'red')[] = [];
-  private lastMinigame = '';
+  private played: string[] = [];
   /** Last-5-turns event fired: blue and red spaces count double. */
   private lastFive = false;
   private gates = new Map<number, ReturnType<typeof makeGate>>();
@@ -2058,10 +2059,17 @@ export class BoardScene implements Scene {
   // ---------------------------------------------------------------- minigame + results
 
   private pickMinigame(kind: MinigameKind): MinigameDef {
+    // Deal like a deck: nothing comes up twice until every game of this kind has had its turn,
+    // and never the same game two rounds running.
     const options = MINIGAMES.filter((m) => m.kind === kind);
-    const fresh = options.filter((m) => m.id !== this.lastMinigame);
+    const last = this.played[this.played.length - 1];
+    const ids = new Set(options.map((m) => m.id));
+    const sinceReshuffle = this.played.filter((id) => ids.has(id));
+    const dealt = new Set(sinceReshuffle.slice(sinceReshuffle.length - (sinceReshuffle.length % options.length)));
+    let fresh = options.filter((m) => !dealt.has(m.id) && m.id !== last);
+    if (!fresh.length) fresh = options.filter((m) => m.id !== last);
     const def = this.game.rng.pick(fresh.length ? fresh : options);
-    this.lastMinigame = def.id;
+    this.played.push(def.id);
     return def;
   }
 
@@ -2171,7 +2179,7 @@ export class BoardScene implements Scene {
       rng: this.game.rng.seed,
       starSpace: this.starSpace,
       roundColors: [...this.roundColors],
-      lastMinigame: this.lastMinigame,
+      played: [...this.played],
       lastFive: this.lastFive,
       players: this.players.map((p) => ({ spaceId: p.spaceId, coins: p.coins, stars: p.stars, item: p.item, hp: p.hp, status: { ...p.status }, stats: { ...p.stats } })),
       piles: this.piles.map((o) => ({ ...o })),
@@ -2194,7 +2202,7 @@ export class BoardScene implements Scene {
     }
     this.starSpace = s.starSpace;
     this.roundColors = [...s.roundColors];
-    this.lastMinigame = s.lastMinigame;
+    this.played = [...s.played];
     this.lastFive = s.lastFive;
     let moved = false;
     s.players.forEach((d, i) => {

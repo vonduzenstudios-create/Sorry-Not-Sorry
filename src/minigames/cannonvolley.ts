@@ -42,6 +42,9 @@ class CannonVolley extends Minigame {
   readonly timeLimit = 45;
   private balls: Ball[] = [];
   private balloons: Balloon[] = [];
+  /** Shots each team has stopped with a body, and when each team last popped one: the tiebreaks. */
+  private blocks = [0, 0];
+  private lastPop = [0, 0];
   private board!: HTMLDivElement;
   private scenery!: (t: number) => void;
   private smoke!: Bits;
@@ -184,6 +187,7 @@ class CannonVolley extends Minigame {
         const d = Math.hypot(p.character.position.x - b.mesh.position.x, p.character.position.z - b.mesh.position.z);
         if (d < 0.75) {
           gone = true;
+          this.blocks[p.team]++;
           p.character.setExpression('surprised');
           this.sparks.burst(b.mesh.position, [0xffd98a, 0xffffff], 16, { speed: 4, life: 0.45, size: 0.07 });
           this.game.audio.play('jump');
@@ -195,6 +199,7 @@ class CannonVolley extends Minigame {
         const hit = this.balloons.find((bl) => bl.team !== b.team && !bl.popped && Math.abs(bl.mesh.position.x - b.mesh.position.x) < 0.75);
         if (hit) {
           hit.popped = true;
+          this.lastPop[b.team] = this.t;
           hit.mesh.visible = false;
           this.scraps.burst(hit.mesh.position.clone().setY(2), [PAINT[hit.team], 0xfff4dc], 26, { speed: 5, sphere: true, size: 0.15, life: 1.2 });
           this.game.audio.play('star');
@@ -237,8 +242,14 @@ class CannonVolley extends Minigame {
   timeout(): number[] {
     const a = this.left(0);
     const b = this.left(1);
-    if (a === b) return [];
-    const team = a > b ? 0 : 1;
+    let team = a > b ? 0 : 1;
+    if (a === b) {
+      // Level on balloons: the side that blocked more shots wins, then the side that got its last pop in first.
+      const [k0, k1] = this.blocks;
+      if (k0 !== k1) team = k0 > k1 ? 0 : 1;
+      else if (a < BALLOON_X.length && this.lastPop[0] !== this.lastPop[1]) team = this.lastPop[0] < this.lastPop[1] ? 0 : 1;
+      else return [];
+    }
     return this.players.filter((p) => p.team === team).map((p) => p.seat);
   }
 }

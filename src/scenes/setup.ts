@@ -51,10 +51,11 @@ export class SetupScene implements Scene {
       this.characters.push(c);
     });
     this.camera.position.set(0, 1.6, 10.5);
-    this.camera.lookAt(0, -0.6, 0);
+    // Aimed a little high so the players stand lower on screen, clear of the board description.
+    this.camera.lookAt(0, -0.25, 0);
     game.renderer.setView(this.scene, this.camera);
     game.ui.add('screen-title', 'Game setup');
-    this.menu = game.ui.add('menu');
+    this.menu = game.ui.add('menu setup-menu');
     this.about = game.ui.add('setup-about panel');
     const guest = game.net && !game.net.isHost;
     game.ui.add('hint', guest ? 'The host is choosing the board...' : 'Up/Down: choose · Left/Right: change · A: start · B: back');
