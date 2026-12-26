@@ -1,12 +1,12 @@
 import type { AudioEngine } from './engine';
 import { noteToFreq, playVoice, type Instrument } from './synth';
 
-export type SfxName = 'select' | 'confirm' | 'back' | 'coin' | 'jump' | 'star' | 'dice' | 'boom' | 'join' | 'pop' | 'whistle' | 'tick' | 'step' | 'hurt' | 'heal' | 'lose';
+export type SfxName = 'select' | 'confirm' | 'back' | 'coin' | 'jump' | 'star' | 'dice' | 'boom' | 'join' | 'pop' | 'whistle' | 'tick' | 'step' | 'hurt' | 'heal' | 'lose' | 'splash';
 
 type Step = [instrument: Instrument, note: string, offset: number, duration: number, volume: number];
 
 /** Each SFX is a tiny score of synth hits relative to "now". */
-const RECIPES: Record<Exclude<SfxName, 'jump' | 'boom' | 'dice' | 'pop' | 'whistle' | 'step' | 'hurt'>, Step[]> = {
+const RECIPES: Record<Exclude<SfxName, 'jump' | 'boom' | 'dice' | 'pop' | 'whistle' | 'step' | 'hurt' | 'splash'>, Step[]> = {
   select: [['square', 'A5', 0, 0.05, 0.25]],
   tick: [['pulse', 'E6', 0, 0.025, 0.14]],
   confirm: [
@@ -150,6 +150,36 @@ export function playSfx(engine: AudioEngine, name: SfxName): void {
     o.connect(og).connect(out);
     o.start(now);
     o.stop(now + 0.14);
+    return;
+  }
+
+  if (name === 'splash') {
+    // Something heavy hits water: a falling hiss and a low bloop.
+    const n = ctx.createBufferSource();
+    n.buffer = engine.noise;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 0.8;
+    bp.frequency.setValueAtTime(2600, now);
+    bp.frequency.exponentialRampToValueAtTime(380, now + 0.45);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.75, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.55);
+    n.connect(bp).connect(g).connect(out);
+    n.start(now);
+    n.stop(now + 0.6);
+    const o = ctx.createOscillator();
+    const og = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(180, now + 0.03);
+    o.frequency.exponentialRampToValueAtTime(70, now + 0.25);
+    og.gain.setValueAtTime(0.0001, now);
+    og.gain.exponentialRampToValueAtTime(0.35, now + 0.04);
+    og.gain.exponentialRampToValueAtTime(0.0001, now + 0.3);
+    o.connect(og).connect(out);
+    o.start(now);
+    o.stop(now + 0.32);
     return;
   }
 

@@ -44,6 +44,8 @@ interface Falling {
   /** Where it started sliding from, for toppled crates. */
   fromX: number;
   slide: number;
+  /** Looks only: 0 to 1 as a fresh crate swings out from under the trolley. */
+  grow: number;
   marker: THREE.Mesh;
   /** Seats it already bonked. */
   hit: Set<number>;
@@ -413,7 +415,7 @@ class CrateClimb extends Minigame {
     const marker = softSpot(0.66, 0x1a1026, 0.6);
     this.scene.add(marker);
     mesh.position.set(fromX, y + CRATE / 2, 0);
-    this.falling.push({ mesh, col, y, fromX, slide: fromX === colX(col) ? 1 : 0, marker, hit: new Set() });
+    this.falling.push({ mesh, col, y, fromX, slide: Math.abs(fromX - colX(col)) < 1e-6 ? 1 : 0, grow: y >= SPAWN_Y ? 0 : 1, marker, hit: new Set() });
   }
 
   /** Where the next crate goes: usually the lower of two picks, sometimes right onto a climber. */
@@ -429,7 +431,8 @@ class CrateClimb extends Minigame {
       col = this.stacks[a].length <= this.stacks[b].length ? a : b;
     }
     if (this.stacks[col].length >= GOAL + 1) return;
-    this.spawn(col, SPAWN_Y);
+    // Released from wherever the trolley's hook is, sliding over to its column.
+    this.spawn(col, SPAWN_Y, this.trolley.position.x);
     this.trolleyX = colX(col);
   }
 
@@ -579,7 +582,13 @@ class CrateClimb extends Minigame {
       const x = THREE.MathUtils.lerp(f.fromX, colX(f.col), f.slide);
       const land = this.top(f.col);
       f.marker.position.set(colX(f.col), land + 0.03, 0.4);
+      // The shadow swells and darkens as the crate comes down on it.
+      f.marker.scale.setScalar(THREE.MathUtils.clamp(1.15 - (f.y - land) / 18, 0.35, 1));
       f.mesh.position.set(x, Math.max(f.y, land) + CRATE / 2, 0);
+      if (f.grow < 1) {
+        f.grow = Math.min(1, f.grow + dt * 6);
+        f.mesh.scale.setScalar(0.35 + 0.65 * f.grow);
+      }
 
       // Bonk anyone it comes down on: stunned and knocked toward the lower side.
       for (const p of this.players) {

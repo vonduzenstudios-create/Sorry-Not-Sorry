@@ -45,6 +45,7 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
  * ones. Beams blink before they swap height. Last one standing wins.
  */
 class BeamHop extends Minigame {
+  private lastStanding: MinigamePlayer[] = [];
   readonly timeLimit = 50;
   private beams: Beam[] = [];
   private set!: Observatory;
@@ -126,6 +127,8 @@ class BeamHop extends Minigame {
   }
 
   play(dt: number): void {
+    // Whoever was still in at the top of the frame: if they all go down together, they share the win.
+    this.lastStanding = this.alive;
     this.clock += dt;
     this.speed = Math.min(2.9, 1.4 + this.clock * 0.045);
     const prev = this.beams.map((b) => b.angle);
@@ -208,7 +211,7 @@ class BeamHop extends Minigame {
     }
     for (const p of this.alive) if (p.character.pose === 'jump' && p.character.position.y === 0) p.character.pose = 'idle';
 
-    if (this.alive.length <= 1) this.finish(this.alive);
+    if (this.alive.length <= 1) this.finish(this.alive.length ? this.alive : this.lastStanding);
   }
 
   animate(dt: number): void {

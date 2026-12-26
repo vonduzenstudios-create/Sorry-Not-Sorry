@@ -311,6 +311,21 @@ class BoogieStomp extends Minigame {
         if (until > LEAD) break;
         s.visible = true;
         s.position.y = HIT_Y + (until / LEAD) * (LANE_TOP - HIT_Y);
+        // Notes swell in at the top of the lane instead of blinking on.
+        s.scale.setScalar(0.85 * Math.min(1, (LEAD - until) / 0.18));
+      }
+      // Missed notes slide on past the ring and fade out.
+      for (let i = lane.next - 1; i >= 0 && lane.judged[i] === 'miss'; i--) {
+        const late = this.clock - this.chart[i].at;
+        const s = lane.sprites[i];
+        const k = (late - GOOD) / 0.3;
+        if (k >= 1) {
+          s.visible = false;
+          break;
+        }
+        s.visible = true;
+        s.position.y = HIT_Y + (-late / LEAD) * (LANE_TOP - HIT_Y);
+        s.material.opacity = 1 - Math.max(0, k);
       }
     }
     this.renderScore();

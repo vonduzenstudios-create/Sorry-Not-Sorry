@@ -380,7 +380,17 @@ class BalloonBounce extends Minigame {
   animate(dt: number): void {
     super.animate(dt);
     for (const p of this.players) {
-      if (!p.alive) fall(p, dt, SEA_Y - 20);
+      if (!p.alive) {
+        const was = p.character.position.y;
+        fall(p, dt, SEA_Y - 20);
+        // A splash where they hit the water.
+        if (was >= SEA_Y && p.character.position.y < SEA_Y) {
+          const at = p.character.position.clone().setY(SEA_Y + 0.2);
+          this.scraps.burst(at, [0xffffff, 0xbfefff, 0x7fd8f0], 26, { speed: 3.5, up: 9, size: 0.16, life: 0.9, spread: 0.5 });
+          this.puffs.burst(at, [0xffffff], 10, { speed: 4, up: 6, size: 0.08, life: 0.5 });
+          this.game.audio.play('splash');
+        }
+      }
       const bunch = p.data.bunch as THREE.Group | undefined;
       if (bunch) bunch.children.forEach((b, i) => (b.rotation.z = Math.sin(this.t * 2 + i + p.seat) * 0.08));
     }

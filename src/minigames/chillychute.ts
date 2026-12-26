@@ -192,18 +192,19 @@ class ChillyChute extends Minigame {
 
   private followCamera(k: number): void {
     const [a, b] = this.sleds;
-    const mid = (a.s + b.s) / 2;
-    const gap = Math.abs(a.s - b.s);
-    const back = 9 + Math.min(gap, 40) * 0.4;
-    const at = this.course.point(mid - back, 0, 5 + Math.min(gap, 40) * 0.3);
-    const look = this.course.point(mid + 5 + gap * 0.25, 0, 0.5);
+    const gap = Math.min(Math.abs(a.s - b.s), 36);
+    // Anchor on the trailing sled so it never drops out behind the camera,
+    // and look toward the leader; a bigger gap lifts the camera to fit both.
+    const trail = Math.min(a.s, b.s);
+    const at = this.course.point(trail - 8.5 - gap * 0.12, 0, 5 + gap * 0.32);
+    const look = this.course.point(trail + 5 + gap * 0.5, 0, 0.5);
     this.camAt.lerp(at, k);
     this.camLook.lerp(look, k);
     this.camera.position.copy(this.camAt);
     this.camera.lookAt(this.camLook);
     const { sky, sun } = this.valley;
     sky.position.copy(this.camAt);
-    this.course.point(mid, 0, 0, sun.target.position);
+    this.course.point((a.s + b.s) / 2, 0, 0, sun.target.position);
     sun.position.copy(sun.target.position).addScaledVector(SUN, 45);
   }
 

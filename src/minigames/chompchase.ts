@@ -25,6 +25,8 @@ const RUNNER_SPEED = 5.1;
 const LUNGE_SPEED = 13;
 const LUNGE_TIME = 0.38;
 const LUNGE_COOL = 1.75;
+/** Chance a CPU runner sidesteps a lunge instead of freezing. */
+const JUKE = 0.45;
 /** Stuck in place for a moment after a lunge: the runners' chance to slip by. */
 const RECOVER = 0.32;
 
@@ -442,7 +444,9 @@ class ChompChase extends Minigame {
     // A lunge is coming: step out of its line, decided once per lunge.
     let juke = p.data.juke as number;
     if (this.lunge > 0 && d < 5) {
-      if (juke === 0) juke = this.game.rng.next() < 0.7 ? (this.game.rng.next() < 0.5 ? -1 : 1) : 2;
+      // Sidestep toward whichever side of its line they already stand on.
+      const onLeft = this.heading.x * (pos.z - m.z) - this.heading.z * (pos.x - m.x) < 0 ? -1 : 1;
+      if (juke === 0) juke = this.game.rng.next() < JUKE ? onLeft : 2;
       if (juke !== 2) dir.add(new THREE.Vector3(-this.heading.z * juke, 0, this.heading.x * juke).multiplyScalar(3));
     } else juke = 0;
     p.data.juke = juke;
