@@ -137,7 +137,7 @@ class KnightJoust extends Minigame {
   }
 
   /** CPUs line up on the weakest nearby rival, charge when lined up, and sidestep incoming lances. */
-  private cpu(p: MinigamePlayer, k: Knight): { dir: THREE.Vector3; charge: boolean } {
+  private cpu(p: MinigamePlayer, k: Knight, dt: number): { dir: THREE.Vector3; charge: boolean } {
     const pos = p.character.position;
     let target: MinigamePlayer | null = null;
     let best = Infinity;
@@ -167,6 +167,21 @@ class KnightJoust extends Minigame {
     }
     const to = target.character.position.clone().sub(pos);
     const d = to.length();
+    // Too close to couch a lance: ride off on a fixed line for a run-up. Steering
+    // away from a rival who is doing the same just has the two circle forever.
+    const back = (p.data.backT as number | undefined) ?? 0;
+    if (back > 0) {
+      p.data.backT = back - dt;
+      return { dir: (p.data.backDir as THREE.Vector3).clone(), charge: false };
+    }
+    if (d < REACH + 0.9 && k.charge <= 0) {
+      const away = to.clone().normalize().negate().applyAxisAngle(new THREE.Vector3(0, 1, 0), p.seat % 2 ? 0.6 : -0.6);
+      // Never off into the fence: lean the line toward the middle.
+      away.addScaledVector(pos.clone().normalize(), -Math.max(0, pos.length() - (RADIUS - 4)) * 0.5);
+      p.data.backDir = away.normalize();
+      p.data.backT = 0.7;
+      return { dir: away, charge: false };
+    }
     // Circle in from a little to the side, then straighten for the charge.
     const aim = to.clone().normalize();
     if (d > 4) aim.applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.sin(this.t * 0.8 + p.seat * 2) * 0.5);
@@ -210,7 +225,7 @@ class KnightJoust extends Minigame {
         dir = stick(p);
         charge = p.controller.pressed('a');
       } else {
-        ({ dir, charge } = this.cpu(p, k));
+        ({ dir, charge } = this.cpu(p, k, dt));
       }
 
       if (charge && k.cool <= 0 && k.charge <= 0) {
@@ -282,13 +297,16 @@ class KnightJoust extends Minigame {
         if (o === p || !o.alive) continue;
         const ok = this.knights.get(o)!;
         // Head-on: both charging and facing each other, tips cross.
-        if (ok.charge > 0 && fwd(k.heading).dot(fwd(ok.heading)) < -0.75 && tip.distanceTo(this.tip(o, ok)) < 1.4) {
+        const apart = o.character.position.distanceTo(p.character.position);
+        if (ok.charge > 0 && fwd(k.heading).dot(fwd(ok.heading)) < -0.75 && (tip.distanceTo(this.tip(o, ok)) < 1.4 || apart < REACH + 0.6)) {
           this.clang(p, k, o, ok);
           break;
         }
         if (ok.safe > 0) continue;
+        // Anywhere along the lance counts, so a point-blank charge doesn't reach straight past.
         const body = o.character.position.clone().setY(0);
-        if (tip.setY(0).distanceTo(body) > HIT_R + BODY * 0.6) continue;
+        const lance = new THREE.Line3(p.character.position.clone().setY(0).addScaledVector(fwd(k.heading), BODY), tip.setY(0));
+        if (lance.closestPointToPoint(body, true, new THREE.Vector3()).distanceTo(body) > HIT_R + BODY * 0.6) continue;
         // Facing the charge takes it on the shield.
         const toAttacker = p.character.position.clone().sub(o.character.position).setY(0).normalize();
         if (ok.stun <= 0 && fwd(ok.heading).dot(toAttacker) > SHIELD) this.block(p, k, ok);
