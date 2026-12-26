@@ -68,8 +68,8 @@ class BeamMeUp extends Minigame {
       p.data.nerve = 5.5 + this.game.rng.next() * 2.5;
     });
     // Steep enough that the hovering saucer doesn't hide whoever is under it.
-    this.camera.position.set(0, 19, 9.5);
-    this.camera.lookAt(0, 0.5, 0.9);
+    this.camera.position.set(0, 26, 12.5);
+    this.camera.lookAt(0, 0.5, -1.2);
     this.board = document.createElement('div');
     this.board.className = 'mg-score panel';
     this.overlay.appendChild(this.board);

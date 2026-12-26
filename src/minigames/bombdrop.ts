@@ -150,6 +150,14 @@ class BombDrop extends Minigame {
 
   animate(dt: number): void {
     super.animate(dt);
+    // Once it's decided, shells still in the air fizzle out in a puff instead of hanging there.
+    if (this.winners && this.bombs.length) {
+      for (const b of this.bombs) {
+        this.smoke.burst(b.group.position, [0xc8b8d8, 0xffffff], 4, { speed: 1.2, up: 1, life: 0.7, size: 0.5, spread: 0.4 });
+        this.scene.remove(b.group, b.mark.group);
+      }
+      this.bombs = [];
+    }
     this.scenery(this.t);
     this.sparks.update(dt);
     this.smoke.update(dt);

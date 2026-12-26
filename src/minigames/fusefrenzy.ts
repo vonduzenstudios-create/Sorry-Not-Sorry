@@ -558,6 +558,15 @@ class FuseFrenzy extends Minigame {
   animate(dt: number): void {
     super.animate(dt);
     sceneryClock.value = this.t;
+    // Once it's decided, bombs still lying about fizzle out in a puff instead of hanging there.
+    if (this.winners && this.bombs.length) {
+      for (const b of this.bombs) {
+        const at = b.group.position;
+        this.smoke.emit([at.x, at.y + 0.4, at.z], { count: 6, color: [0x5a4650, 0x8a7a80], size: 0.8, speed: 1.5, lift: 1.5, gravity: -2, spread: 0.4, life: 0.8 });
+        this.scene.remove(b.group, b.marker);
+      }
+      this.bombs = [];
+    }
     this.sparks.update(dt);
     this.rubble.update(dt);
     this.smoke.update(dt);

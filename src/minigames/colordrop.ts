@@ -397,7 +397,10 @@ class ColorDrop extends Minigame {
     } else if (this.phase === 'rise') {
       // The dropped tiles swing back up from below instead of blinking home.
       const k = THREE.MathUtils.smoothstep(1 - this.phaseTime / 0.8, 0, 0.55);
-      for (const t of this.tiles) if (t.mesh.position.y < 0) t.mesh.position.y = Math.min(t.home.y, -4 * (1 - k) ** 2 + t.home.y * k);
+      for (const t of this.tiles) {
+        const from = t.mesh.userData.from as number | undefined;
+        if (from !== undefined) t.mesh.position.y = THREE.MathUtils.lerp(from, t.home.y, 1 - (1 - k) ** 3);
+      }
     }
 
     for (const p of this.alive) {
@@ -493,7 +496,9 @@ class ColorDrop extends Minigame {
       for (const t of this.tiles) {
         const y = t.mesh.position.y;
         t.mesh.position.copy(t.home);
-        if (y < t.home.y - 0.01) t.mesh.position.y = -4;
+        // Rise from wherever it fell to, so nothing blinks into place.
+        t.mesh.userData.from = y < t.home.y - 0.01 ? Math.max(y, -14) : undefined;
+        if (y < t.home.y - 0.01) t.mesh.position.y = t.mesh.userData.from as number;
       }
       this.crumble();
       this.paint();

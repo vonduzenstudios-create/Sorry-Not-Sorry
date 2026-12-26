@@ -582,6 +582,8 @@ class CrateClimb extends Minigame {
       const x = THREE.MathUtils.lerp(f.fromX, colX(f.col), f.slide);
       const land = this.top(f.col);
       f.marker.position.set(colX(f.col), land + 0.03, 0.4);
+      // The shadow swells and darkens as the crate comes down on it.
+      f.marker.scale.setScalar(THREE.MathUtils.clamp(1.15 - (f.y - land) / 18, 0.35, 1));
       f.mesh.position.set(x, Math.max(f.y, land) + CRATE / 2, 0);
       if (f.grow < 1) {
         f.grow = Math.min(1, f.grow + dt * 6);

@@ -23,6 +23,8 @@ interface Ball {
   team: number;
   /** Seconds in flight; CPUs need a beat to notice a new shot. */
   age: number;
+  /** Missed everything: now just sailing on to splash down behind the balloons. */
+  spent?: number;
 }
 
 interface Balloon {
@@ -115,7 +117,7 @@ class CannonVolley extends Minigame {
     const side = p.team === 0 ? 1 : -1;
     const x = p.character.position.x;
     const incoming = this.balls
-      .filter((b) => b.team !== p.team && b.dir === side && b.age > (p.data.react as number))
+      .filter((b) => b.spent === undefined && b.team !== p.team && b.dir === side && b.age > (p.data.react as number))
       .sort((a, b) => Math.abs(a.mesh.position.z - side * LINE_Z) - Math.abs(b.mesh.position.z - side * LINE_Z));
     const defend = incoming.find((b) => this.balloons.some((bl) => bl.team === p.team && !bl.popped && Math.abs(bl.mesh.position.x - b.mesh.position.x) < 0.9));
     if (defend && ((p.data.role as number) === 1 || Math.abs(defend.mesh.position.x - x) < 2.5)) {
@@ -164,6 +166,17 @@ class CannonVolley extends Minigame {
     for (const b of [...this.balls]) {
       b.age += dt;
       b.mesh.position.z += b.dir * BALL_SPEED * dt;
+      if (b.spent !== undefined) {
+        // A miss sails on over the stern and drops into the sea.
+        if (Math.abs(b.mesh.position.z) > BALLOON_Z + 3) b.mesh.position.y -= (b.age - b.spent) * 22 * dt;
+        if (b.mesh.position.y < -0.3) {
+          this.scraps.burst(b.mesh.position.clone().setY(0), [0xffffff, 0xcfefff, 0x8fd0e8], 14, { speed: 2.5, up: 6, size: 0.12, life: 0.7, spread: 0.3 });
+          this.game.audio.play('splash');
+          this.scene.remove(b.mesh);
+          this.balls.splice(this.balls.indexOf(b), 1);
+        }
+        continue;
+      }
       let gone = false;
       // Blocked by a body on the receiving side.
       for (const p of this.players) {
@@ -186,8 +199,8 @@ class CannonVolley extends Minigame {
           this.scraps.burst(hit.mesh.position.clone().setY(2), [PAINT[hit.team], 0xfff4dc], 26, { speed: 5, sphere: true, size: 0.15, life: 1.2 });
           this.game.audio.play('star');
           this.renderScore();
-        }
-        gone = true;
+          gone = true;
+        } else b.spent = b.age;
       }
       if (gone) {
         this.scene.remove(b.mesh);

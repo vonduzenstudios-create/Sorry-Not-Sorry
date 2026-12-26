@@ -269,6 +269,8 @@ class CoinShower extends Minigame {
       this.spawn = 0.22;
     }
 
+    // Everyone decides from the same snapshot before anyone moves, so seat order is no edge.
+    const moves = new Map(this.players.map((p) => [p, (p.data.stun as number) > 0 ? null : p.controller ? stick(p) : this.cpu(p)]));
     for (const p of this.players) {
       const c = p.character;
       const stun = p.data.stun as number;
@@ -278,7 +280,7 @@ class CoinShower extends Minigame {
         c.pose = 'sulk';
         continue;
       }
-      const move = p.controller ? stick(p) : this.cpu(p);
+      const move = moves.get(p)!;
       c.position.addScaledVector(move, SPEED * dt);
       const flat = Math.hypot(c.position.x, c.position.z);
       if (flat > RADIUS - 0.5) c.position.multiplyScalar((RADIUS - 0.5) / flat);
