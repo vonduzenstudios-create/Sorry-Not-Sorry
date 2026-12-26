@@ -194,8 +194,9 @@ function buildGulch(scene: THREE.Scene, trail: Trail): { stage: Stage; ambient: 
     c.group.scale.setScalar(0.88);
     scene.add(c.group);
     animate((t) => {
+      // The herd ambles round the corral nose to tail, evenly spaced, so they never walk backwards or through each other.
       const phase = i * 2.1;
-      const ang = phase + Math.sin(t * 0.07 + phase) * 0.7;
+      const ang = (i * Math.PI * 2) / herd.length + t * 0.06;
       c.group.position.set(19.2 + Math.cos(ang) * 1.75, 0, 4.7 + Math.sin(ang) * 1.75);
       c.group.rotation.y = -ang - Math.PI / 2;
       c.parts.head.rotation.z = -Math.max(0, Math.sin(t * 0.6 + phase)) * 0.75;
