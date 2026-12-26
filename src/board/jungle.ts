@@ -302,7 +302,7 @@ function buildStage(scene: THREE.Scene, map: JungleMap): Stage {
     const off = (rand() < 0.5 ? -1 : 1) * (0.7 + rand() * 1.1);
     const [x, z] = [p.x - v.z * off, p.z + v.x * off];
     const r = 0.25 + rand() * 0.35;
-    if (openWater(x, z, r)) rocks.push([x, z, r]);
+    if (openWater(x, z, r) && !CROC.near(x, z, r + 1.1)) rocks.push([x, z, r]);
   }
   rocks.forEach(([x, z, r], i) => kit.plant(`boulder${i % 4}`, boulders[i % 4], stone, [{ x, z, y: WATER_Y - r * 0.35, ry: i * 2.1, s: r * 1.9 }]));
   scene.add(land.river(rocks));
@@ -314,7 +314,7 @@ function buildStage(scene: THREE.Scene, map: JungleMap): Stage {
     const v = riverCurve.getTangentAt(u);
     const off = (rand() < 0.5 ? -1 : 1) * (0.5 + rand() * 1);
     const [x, z] = [p.x - v.z * off, p.z + v.x * off];
-    if (!openWater(x, z, 0.6) || rocks.some(([a, b, r]) => Math.hypot(a - x, b - z) < r + 0.8)) continue;
+    if (!openWater(x, z, 0.6) || CROC.near(x, z, 0.65) || rocks.some(([a, b, r]) => Math.hypot(a - x, b - z) < r + 0.8)) continue;
     const kind = n % 3;
     kit.plant(`lotus${kind}`, () => flora.lotus(kind), pads, [{ x, z, y: WATER_Y + 0.01, ry: rand() * 6, s: 0.8 + rand() * 0.5 }]);
     if (n % 6 === 2) {
@@ -541,6 +541,66 @@ function followShadows(scene: THREE.Scene, ground: THREE.Mesh): void {
   };
 }
 
+/**
+ * The croc's beat: a closed loop along the southern bend, keeping to one
+ * side of the river going and the other coming back, so it never has to
+ * sink out of sight to turn round.
+ */
+const CROC = (() => {
+  const [a, b] = [riverAt(18, 7.6), riverAt(-12, 10.7)];
+  const len = riverCurve.getLength() * Math.abs(b - a);
+  const w = 0.7;
+  const arc = Math.PI * w;
+  const total = 2 * (len + arc);
+  const p = new THREE.Vector3();
+  const d = new THREE.Vector3();
+  /** Point and heading `dist` units along the river from `a`, `off` to its right. */
+  const along = (dist: number, off: number, out: THREE.Vector3) => {
+    const u = a + ((b - a) * dist) / len;
+    riverCurve.getPointAt(u, p);
+    riverCurve.getTangentAt(u, d).multiplyScalar(Math.sign(b - a)).setY(0).normalize();
+    return out.set(p.x - d.z * off, 0, p.z + d.x * off);
+  };
+  const turn = (dist: number, k: number, back: number, out: THREE.Vector3): number => {
+    along(dist, 0, out);
+    const [dx, dz] = [d.x * back, d.z * back];
+    const [c, s] = [Math.cos(k), Math.sin(k)];
+    // From the right bank (relative to `back`), round the far side, to the left bank.
+    out.x += -dz * w * c + dx * w * s;
+    out.z += dx * w * c + dz * w * s;
+    return Math.atan2(dz * s * w + dx * c * w, -dx * s * w + dz * c * w);
+  };
+  const beat = {
+    /** Is anything within `r` of the croc's path? Rocks and lily pads keep out of its way. */
+    near(x: number, z: number, r: number): boolean {
+      return lane.some(([px, pz]) => Math.hypot(px - x, pz - z) < r);
+    },
+    /** Moves `out` to where the croc is after `s` units of swimming; returns its heading. */
+    at(s: number, out: THREE.Vector3): number {
+      let k = ((s % total) + total) % total;
+      if (k < len) {
+        along(k, w, out);
+        return Math.atan2(d.x, d.z);
+      }
+      k -= len;
+      if (k < arc) return turn(len, k / w, 1, out);
+      k -= arc;
+      if (k < len) {
+        along(len - k, -w, out);
+        return Math.atan2(-d.x, -d.z);
+      }
+      return turn(0, (k - len) / w, -1, out);
+    },
+  };
+  const lane: [number, number][] = [];
+  const v = new THREE.Vector3();
+  for (let s = 0; s < total; s += 0.4) {
+    beat.at(s, v);
+    lane.push([v.x, v.z]);
+  }
+  return beat;
+})();
+
 function updateLife(life: Life, t: number): void {
   jungleClock.value = t;
   life.idolGlow.material.opacity = 0.32 + Math.sin(t * 1.8) * 0.1;
@@ -557,19 +617,12 @@ function updateLife(life: Life, t: number): void {
     m.scale.setScalar(1.8 + k * 3.2);
     m.material.opacity = Math.sin(k * Math.PI) * 0.26;
   }
-  // The croc patrols the slow southern bend, nose first both ways.
+  // The croc patrols the slow southern bend: down one bank, a lazy U-turn, back up the other.
   {
-    const k = (t * 0.022) % 2;
-    const [a, b] = [riverAt(18, 7.6), riverAt(-12, 10.7)];
-    const u = a + (k < 1 ? k : 2 - k) * (b - a);
-    const dir = k < 1 ? 1 : -1;
-    const p = riverCurve.getPointAt(u);
-    const tan = riverCurve.getTangentAt(u);
-    // Turn round smoothly at each end.
-    const near = Math.min(k % 1, 1 - (k % 1));
     const { group, tail } = life.croc;
-    group.position.set(p.x, WATER_Y - 0.02 + Math.sin(t * 1.4) * 0.02 - Math.max(0, 0.02 - near) * 22, p.z);
-    group.rotation.y = Math.atan2(tan.x * dir, tan.z * dir) + Math.sin(t * 1.9) * 0.06;
+    const yaw = CROC.at(t * 0.6, group.position);
+    group.position.y = WATER_Y - 0.02 + Math.sin(t * 1.4) * 0.02;
+    group.rotation.y = yaw + Math.sin(t * 1.9) * 0.06;
     tail.forEach((j, i) => (j.rotation.y = Math.sin(t * 1.9 - i * 0.9) * 0.24));
   }
   for (const m of life.monkeys) m.pivot.rotation.set(Math.sin(t * m.speed * 0.7 + m.phase) * 0.12, 0, Math.sin(t * m.speed + m.phase) * 0.45);

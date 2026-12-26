@@ -29,6 +29,7 @@ export class RopeBridge {
   private gems: THREE.MeshBasicMaterial[] = [];
   private tile: THREE.Group;
   private splash: THREE.Sprite;
+  private bloom: THREE.Sprite;
   private wear = 0;
   private whole = 1;
 
@@ -119,14 +120,28 @@ export class RopeBridge {
     holder.add(this.tile);
     this.splash = glowSprite(0xe8fff8, 1, 0);
     this.splash.position.y = -0.2;
-    this.group.add(posts.mesh(), this.hanging, this.broken, holder, this.splash);
+    this.bloom = glowSprite(0x9dff6a, 1, 0);
+    this.bloom.position.y = 0.45;
+    this.group.add(posts.mesh(), this.hanging, this.broken, holder, this.splash, this.bloom);
     this.pose(1, 0);
   }
 
-  /** `whole`: 1 standing, 0 in the river, anything between mid-fall (or mid-regrowth). */
-  pose(whole: number, wear: number): void {
+  /**
+   * `whole`: 1 standing, 0 in the river, anything between mid-fall. With
+   * `growing`, the in-between is the vines weaving it back instead: ropes
+   * reach out from the posts, boards settle from both banks to the middle,
+   * and the tile appears last.
+   */
+  pose(whole: number, wear: number, growing = false): void {
     this.whole = whole;
     this.wear = wear;
+    this.bloom.material.opacity = 0;
+    this.hanging.children[0].scale.z = 1;
+    this.tile.scale.setScalar(1);
+    if (growing && whole < 1) {
+      this.grow(whole);
+      return;
+    }
     const fall = 1 - whole;
     const q = new THREE.Quaternion();
     const e = new THREE.Euler();
@@ -153,6 +168,35 @@ export class RopeBridge {
     this.splash.material.opacity = wet * 0.75;
     this.splash.scale.setScalar(1.5 + fall * 5);
     this.gems.forEach((g, i) => (whole === 1 && HOLDS - wear > i ? g.color.setRGB(0.25, 2.6, 1.5) : g.color.setRGB(0.09, 0.12, 0.11)));
+  }
+
+  private grow(k: number): void {
+    const at = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    const len = this.rest.length;
+    this.rest.forEach((r, i) => {
+      // Boards settle from both banks inwards.
+      const fromBank = 1 - Math.abs(i / (len - 1) - 0.5) * 2;
+      const own = THREE.MathUtils.clamp((k - 0.2 - fromBank * 0.5) / 0.22, 0, 1);
+      at.copy(r.at);
+      at.y += (1 - own) * 0.35;
+      const pop = own < 1 ? smooth(own, 0, 0.7) * (1 + Math.sin(own * Math.PI) * 0.15) : 1;
+      this.planks.setMatrixAt(i, r.m.compose(at, r.q, size.setScalar(Math.max(pop, 1e-4))));
+    });
+    this.planks.instanceMatrix.needsUpdate = true;
+    const reach = smooth(k, 0.02, 0.5);
+    this.hanging.children[0].visible = reach > 0.01;
+    this.hanging.children[0].scale.z = Math.max(reach, 1e-3);
+    this.broken.visible = k < 0.25;
+    const show = smooth(k, 0.72, 0.95);
+    this.tile.visible = show > 0.01;
+    this.tile.position.y = 0;
+    this.tile.rotation.z = 0;
+    this.tile.scale.setScalar(Math.max(show, 1e-3) * (1 + Math.sin(show * Math.PI) * 0.12));
+    this.splash.material.opacity = 0;
+    this.bloom.material.opacity = Math.sin(Math.PI * k) * 0.55;
+    this.bloom.scale.setScalar(2 + k * 3);
+    this.gems.forEach((g) => g.color.setRGB(0.09, 0.12, 0.11));
   }
 
   /** Worn bridges sway; the last crossing hangs by a thread. */
