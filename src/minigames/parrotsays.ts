@@ -289,7 +289,8 @@ class ParrotSays extends Minigame {
       if (p.controller) continue;
       const plan: Plan[] = [];
       let at = 0.35;
-      const slip = 0.02 + this.seq.length * 0.012;
+      // Steady early on, shakier as the call gets long, so rounds build to a showdown.
+      const slip = 0.01 + this.seq.length * 0.009;
       for (const d of this.seq) {
         at += 0.28 + this.game.rng.next() * 0.25;
         const wrong = this.game.rng.next() < slip;
@@ -397,7 +398,9 @@ class ParrotSays extends Minigame {
     if (losers.length === 0) this.say('Squawk! Not bad!');
     else this.say(`${losers.map((p) => p.character.def.name).join(' & ')} overboard!`);
     for (const p of losers) {
-      knockOut(p, new THREE.Vector3(0, 2, 4));
+      // Over the nearest rail and out of sight, rather than down through the deck.
+      const side = p.character.position.x < 0 || (p.character.position.x === 0 && p.seat % 2 === 0) ? -1 : 1;
+      knockOut(p, new THREE.Vector3(side * 7, 3, 1));
       this.arrows.get(p)!.visible = false;
     }
     if (losers.length) this.game.audio.play('boom');

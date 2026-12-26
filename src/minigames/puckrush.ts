@@ -16,6 +16,8 @@ const ACCEL = 18;
 const DRAG = 1.6;
 const MAX = 7;
 const WIN_SCORE = 3;
+/** Seconds at the end of a goal pause spent skating back to the face-off. */
+const REGROUP = 0.9;
 
 const rinks = new Map<string, THREE.CanvasTexture>();
 
@@ -294,6 +296,10 @@ class PuckRush extends Minigame {
   private puckVel = new THREE.Vector3();
   private score = [0, 0];
   private pause = 0;
+  private stall = 0;
+  /** Seconds the puck slips past sticks after being spat out of a corner. */
+  private loose = 0;
+  private lastPuck = new THREE.Vector3();
   private board!: HTMLDivElement;
   private teamColors: number[] = [];
   private snow!: Motes;
@@ -384,20 +390,43 @@ class PuckRush extends Minigame {
     }
   }
 
+  /** Where each player lines up for a face-off. */
+  private spot(p: MinigamePlayer): THREE.Vector3 {
+    const side = p.team === 0 ? -1 : 1;
+    const i = this.players.filter((o) => o.team === p.team).indexOf(p);
+    return new THREE.Vector3(side * (3 + i * 3), 0, i === 0 ? 0 : i % 2 ? 2 : -2);
+  }
+
   private resetPositions(): void {
+    this.stall = 0;
     this.puck.position.set(0, 0.11, 0);
+    this.lastPuck.copy(this.puck.position);
     this.puckVel.set(0, 0, 0);
-    for (const team of [0, 1]) {
-      const side = team === 0 ? -1 : 1;
-      this.players
-        .filter((p) => p.team === team)
-        .forEach((p, i) => {
-          p.character.position.set(side * (3 + i * 3), 0, i === 0 ? 0 : (i % 2 ? 2 : -2));
-          p.character.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
-          p.data.vel = new THREE.Vector3();
-          p.data.dash = 0;
-        });
+    for (const p of this.players) {
+      p.character.position.copy(this.spot(p));
+      p.character.rotation.y = p.team === 0 ? Math.PI / 2 : -Math.PI / 2;
+      p.data.vel = new THREE.Vector3();
+      p.data.dash = 0;
     }
+  }
+
+  /**
+   * After a goal: a beat to celebrate, then everyone skates back to the
+   * face-off and the puck drops in, instead of all of it jumping into place.
+   */
+  private regroup(dt: number): void {
+    if (this.pause > REGROUP) return;
+    const k = Math.min(1, dt * 7);
+    for (const p of this.players) {
+      const c = p.character;
+      const to = this.spot(p).sub(c.position).setY(0);
+      c.position.addScaledVector(to, k);
+      if (to.length() > 0.2) face(p, to, dt);
+      else c.rotation.y += ((p.team === 0 ? Math.PI / 2 : -Math.PI / 2) - c.rotation.y) * k;
+      moveAnim(p, Math.min(1, to.length() / 2));
+    }
+    const drop = Math.max(0, this.pause / REGROUP);
+    this.puck.position.set(0, 0.11 + drop * drop * 4, 0);
   }
 
   private renderScore(): void {
@@ -413,7 +442,11 @@ class PuckRush extends Minigame {
     const mates = this.players.filter((o) => o.team === p.team);
     const attacker = mates.length === 1 || mates[0] === p || this.puck.position.distanceTo(pos) < this.puck.position.distanceTo(mates[0].character.position) - 2;
     if (attacker) {
-      const toGoal = new THREE.Vector3(attackX, 0, 0).sub(this.puck.position).setY(0).normalize();
+      // Two attackers leaning on a puck pinned to the boards can shove forever:
+      // when it has been stuck a moment, dig it out toward open ice instead.
+      const toGoal = this.stall > 1.2
+        ? new THREE.Vector3(-this.puck.position.x * 0.3 + (p.team === 0 ? 1 : -1), 0, -this.puck.position.z).normalize()
+        : new THREE.Vector3(attackX, 0, 0).sub(this.puck.position).setY(0).normalize();
       const behind = this.puck.position.clone().addScaledVector(toGoal, -0.9).setY(0);
       const v = behind.sub(pos).setY(0);
       const close = v.length() < 0.6;
@@ -430,9 +463,12 @@ class PuckRush extends Minigame {
     if (this.pause > 0) {
       this.pause -= dt;
       if (this.pause <= 0) this.resetPositions();
+      else this.regroup(dt);
       return;
     }
 
+    const hit = new THREE.Vector3();
+    let hits = 0;
     for (const p of this.players) {
       const vel = p.data.vel as THREE.Vector3;
       let dir: THREE.Vector3;
@@ -464,18 +500,40 @@ class PuckRush extends Minigame {
       // Hit the puck.
       const n = this.puck.position.clone().sub(pos).setY(0);
       const d = n.length();
-      if (d > 0 && d < PLAYER_R + PUCK_R) {
+      if (d > 0 && d < PLAYER_R + PUCK_R && this.loose <= 0) {
         n.divideScalar(d);
         this.puck.position.copy(pos).addScaledVector(n, PLAYER_R + PUCK_R).setY(0.11);
         const push = Math.max(4, vel.dot(n) * 1.6 + 3);
-        this.puckVel.copy(n).multiplyScalar(push).addScaledVector(vel, 0.3);
-        this.game.audio.play('select');
+        hit.addScaledVector(n, push).addScaledVector(vel, 0.3);
+        hits++;
       }
+    }
+    // Every stick touching the puck this frame counts, not just whoever moved last:
+    // otherwise the later team in the update order wins every scramble.
+    if (hits) {
+      this.puckVel.copy(hit);
+      if (this.puckVel.length() < 4) this.puckVel.setLength(4);
+      this.game.audio.play('select');
     }
     separate(this.players, PLAYER_R);
 
     // Puck physics: slides, bounces off walls, scores through goal mouths.
     this.puckVel.multiplyScalar(Math.exp(-0.5 * dt));
+    // How long the puck has gone nowhere; see cpuIntent.
+    // (Measured from an anchor: a pinned puck jitters every frame but goes nowhere.)
+    if (this.puck.position.distanceTo(this.lastPuck) > 0.8) {
+      this.lastPuck.copy(this.puck.position);
+      this.stall = 0;
+    } else this.stall += dt;
+    this.loose = Math.max(0, this.loose - dt);
+    // Still jammed in a corner after all that: the boards spit it back out to open ice.
+    if (this.stall > 2.2) {
+      this.stall = 0;
+      this.loose = 0.35;
+      this.puckVel.set(-this.puck.position.x, 0, -this.puck.position.z).setLength(9);
+      this.bits.fire(this.puck.position.clone().setY(0.2), [0xffffff, 0xd4f0ff], 18, 3, 0.07);
+      this.game.audio.play('select');
+    }
     if (this.puckVel.length() > 16) this.puckVel.setLength(16);
     const pp = this.puck.position;
     pp.addScaledVector(this.puckVel, dt);
@@ -509,7 +567,7 @@ class PuckRush extends Minigame {
     }
     this.puckVel.set(0, 0, 0);
     this.puck.position.set(0, -10, 0);
-    this.pause = 1.6;
+    this.pause = 1.9;
   }
 
   protected standing(p: MinigamePlayer): number | number[] {

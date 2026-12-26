@@ -573,14 +573,21 @@ body {
   }
 }
 
+/* Clock and score sit over the top of the arena: they shrink on short windows so they cover less of it. */
 .mg-clock {
   position: absolute;
-  top: 12px;
+  top: clamp(6px, 1.2vh, 12px);
   left: 50%;
   transform: translateX(-50%);
-  font-size: 28px;
-  min-width: 70px;
+  font-size: clamp(18px, 3.4vh, 28px);
+  min-width: clamp(48px, 8vh, 70px);
   text-align: center;
+}
+
+.mg-clock,
+.mg-score {
+  padding: clamp(5px, 1vh, 10px) clamp(10px, 1.4vh, 14px);
+  border-width: clamp(3px, 0.4vh, 4px);
 }
 
 .mg-result {
@@ -603,12 +610,12 @@ body {
 
 .mg-score {
   position: absolute;
-  top: 84px;
+  top: clamp(52px, 7.8vh, 84px);
   left: 50%;
   transform: translateX(-50%);
-  font-size: 26px;
+  font-size: clamp(16px, 3.2vh, 26px);
   display: flex;
-  gap: 18px;
+  gap: clamp(10px, 1.7vh, 18px);
 }
 
 /* Short instructions a minigame calls out mid-play ("Your turn!"). */
