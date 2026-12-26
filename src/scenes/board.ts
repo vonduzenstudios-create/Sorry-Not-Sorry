@@ -607,10 +607,14 @@ export class BoardScene implements Scene {
     this.starSpace = dest.id;
     this.star.visible = true;
     this.star.position.copy(dest.pos).setY(dest.pos.y + 2.2);
+    // It grows in once the camera has arrived, rather than popping up mid-pan.
+    this.star.scale.setScalar(0.01);
     const back = this.camFocus.clone();
     this.focus(dest.pos);
+    await this.tasks.sleep(0.35);
     this.game.audio.play('star');
-    await this.say(first ? 'The first star appears here!' : 'The star moved here!', undefined, 1.6);
+    await this.tasks.tween(0.45, (k) => this.star.scale.setScalar(Math.max(0.01, k)), easeOutBack);
+    await this.say(first ? 'The first star appears here!' : 'The star moved here!', undefined, 1.4);
     this.focus(back);
     await this.tasks.sleep(0.4);
   }
@@ -637,6 +641,10 @@ export class BoardScene implements Scene {
     ch.setExpression('happy');
     await this.say(`${ch.def.name} got a star!`, undefined, 1.6);
     ch.pose = 'idle';
+    await this.tasks.tween(0.3, (k) => {
+      this.star.scale.setScalar(Math.max(0.01, 1 - k));
+      this.star.position.y = to.y - k * 1.2;
+    });
     await this.moveStar(false);
     this.focus(ch.position);
   }
@@ -2063,6 +2071,7 @@ export class BoardScene implements Scene {
     }
     if (s.starSpace !== this.starSpace && s.starSpace >= 0) {
       this.star.visible = true;
+      this.star.scale.setScalar(1);
       this.star.position.copy(this.spaces[s.starSpace].pos);
       this.star.position.y += 2.2;
     }

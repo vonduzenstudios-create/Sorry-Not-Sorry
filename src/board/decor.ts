@@ -163,12 +163,14 @@ export class Smoke {
     }
   }
 
-  update(t: number): void {
+  /** `amount` 0..1 thins the whole plume, so it can die away instead of vanishing. */
+  update(t: number, amount = 1): void {
     for (const p of this.puffs) {
       const k = (t * this.rate + (p.userData.offset as number)) % 1;
       p.position.set(this.drift.x * k * this.rise, k * this.rise, this.drift.z * k * this.rise);
       p.scale.setScalar(this.size * (0.4 + k * 1.2));
-      (p.material as THREE.MeshStandardMaterial).opacity = Math.min(1, (1 - k) * 1.6) * 0.85;
+      // Puffs swell in from nothing rather than appearing whole.
+      (p.material as THREE.MeshStandardMaterial).opacity = Math.min(1, k * 8, (1 - k) * 1.6) * 0.85 * amount;
     }
   }
 }
