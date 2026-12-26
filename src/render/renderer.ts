@@ -96,6 +96,10 @@ export class Renderer {
    */
   async prepare(scene: THREE.Scene, camera: THREE.Camera): Promise<void> {
     this.env.apply(scene);
+    // A hidden tab draws nothing, and compileAsync polls with timers that a
+    // background tab runs once a second (once a minute after five minutes):
+    // online, everyone would wait on this tab. Shaders compile on first draw instead.
+    if (document.hidden) return;
     const t = this.three;
     const before = t.getRenderTarget();
     t.setRenderTarget(this.post ? this.post.target : null);
