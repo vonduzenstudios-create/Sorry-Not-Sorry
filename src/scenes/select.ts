@@ -6,7 +6,8 @@ import type { Scene } from '../core/scene';
 import type { Controller } from '../input/input';
 import { addLights, skyDome } from '../render/environment';
 import { css, Palette, PlayerColors } from '../render/palette';
-import { toonMesh } from '../render/toon';
+import { cachedModel, Model } from '../render/model';
+import { bevelCylinder } from '../render/refine';
 import { SetupScene } from './setup';
 import { TitleScene } from './title';
 
@@ -28,7 +29,9 @@ function slot(i: number): THREE.Vector3 {
   const row = Math.floor(i / PER_ROW);
   const inRow = Math.min(PER_ROW, ROSTER.length - row * PER_ROW);
   const back = ROWS - 1 - row;
-  return new THREE.Vector3((i % PER_ROW - (inRow - 1) / 2) * SPACING, back * 1.5, -back * 2.4);
+  // Rows are staggered by half a place, so the back row shows between the heads in front.
+  const stagger = ROWS > 1 ? (back % 2 ? 0.25 : -0.25) * SPACING : 0;
+  return new THREE.Vector3((i % PER_ROW - (inRow - 1) / 2) * SPACING + stagger, back * 1.7, -back * 2.4);
 }
 
 /**
@@ -53,15 +56,19 @@ export class SelectScene implements Scene {
     this.scene.add(skyDome(Palette.lavender, Palette.peach));
     addLights(this.scene);
 
-    const floor = toonMesh(new THREE.CylinderGeometry(9, 9, 0.4, 48), Palette.cream, { outline: 0.05 });
+    const floor = cachedModel('select:floor', () =>
+      new Model()
+        .add(bevelCylinder(9, 9.2, 0.4, 96, 0.06, 2), 0xf3e2cf, { finish: 'plaster' })
+        .add(new THREE.TorusGeometry(9.02, 0.07, 10, 120), 0xd9a441, { at: [0, 0.2, 0], rot: [Math.PI / 2, 0, 0], finish: 'metal' }),
+    );
     floor.position.y = -0.4;
     this.scene.add(floor);
 
     ROSTER.forEach((def, i) => {
       const p = slot(i);
       const height = 0.4 + p.y;
-      const pedestal = toonMesh(new THREE.CylinderGeometry(0.85, 0.95, height, 32), def.colors.accent, { outline: 0.04 });
-      pedestal.position.set(p.x, p.y + 0.2 - height / 2, p.z);
+      const pedestal = makePedestal(height, def.colors.accent);
+      pedestal.position.set(p.x, p.y + 0.2 - height, p.z);
       this.scene.add(pedestal);
       const c = new Character(def);
       c.position.set(p.x, p.y + 0.2, p.z);
@@ -207,6 +214,10 @@ export class SelectScene implements Scene {
   private placeLabels(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
+    // Projection needs the camera's matrices current, even before the first frame is drawn.
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
     // Stack labels of pickers sharing a character.
     const stacks = new Map<number, number>();
     this.pickers.forEach((p) => {
@@ -257,4 +268,15 @@ export class SelectScene implements Scene {
   }
 
   exit(): void {}
+}
+
+/** A lacquered plinth in the character's color with a brass band and a soft lit top. */
+function makePedestal(height: number, color: number): THREE.Mesh {
+  return cachedModel(`select:pedestal:${height.toFixed(2)}:${color}`, () => {
+    const deep = new THREE.Color(color).multiplyScalar(0.72);
+    return new Model()
+      .add(bevelCylinder(0.82, 0.95, height, 48, 0.06, 3), color, { at: [0, height / 2, 0], roughness: 0.28, paint: (c, _x, y) => void c.lerp(deep, THREE.MathUtils.clamp(1 - (y + height / 2) / Math.max(0.4, height), 0, 1) * 0.5) })
+      .add(new THREE.TorusGeometry(0.85, 0.045, 10, 64), 0xd9a441, { at: [0, height - 0.06, 0], rot: [Math.PI / 2, 0, 0], finish: 'metal' })
+      .add(bevelCylinder(0.74, 0.74, 0.04, 48, 0.015, 2), 0xfff6e6, { at: [0, height + 0.005, 0], roughness: 0.4, glow: 0.18 });
+  });
 }
