@@ -104,9 +104,15 @@ class SnowballSiege extends Minigame {
     this.renderScore();
   }
 
-  private respawn(p: MinigamePlayer, i = this.runners.indexOf(p)): void {
+  private respawn(p: MinigamePlayer, i = this.runners.indexOf(p), puff = false): void {
+    // Back to the line in a burst of snow, popping up out of a drift rather than just appearing.
+    if (puff) this.powder.emit(p.character.position.clone().setY(0.6), 24, { color: [0xffffff, 0xd6e6ff], speed: 2.4, up: 3, size: 0.12, life: 0.7, spread: 0.4 });
     p.character.position.set((i - 1) * 3, 0, START_Z);
     p.character.rotation.y = 0;
+    if (puff) {
+      this.powder.emit(p.character.position.clone().setY(0.3), 20, { color: [0xffffff, 0xd6e6ff], speed: 1.6, up: 3.4, size: 0.1, life: 0.6, spread: 0.3 });
+      p.data.rise = 0;
+    }
   }
 
   private renderScore(): void {
@@ -210,7 +216,7 @@ class SnowballSiege extends Minigame {
         this.game.audio.play('star');
         this.renderScore();
         if (this.made >= NEEDED) return this.finish(this.runners);
-        this.respawn(r);
+        this.respawn(r, undefined, true);
       }
     }
     separate(this.runners, 0.42);
@@ -227,7 +233,7 @@ class SnowballSiege extends Minigame {
         if ((r.data.stun as number) > 0 || Math.hypot(c.x - b.to.x, c.z - b.to.z) > SPLASH) continue;
         // Splat: back to the start line.
         r.data.stun = STUN;
-        this.respawn(r);
+        this.respawn(r, undefined, true);
         r.character.setExpression('surprised');
       }
       this.game.audio.play('pop');
@@ -247,6 +253,13 @@ class SnowballSiege extends Minigame {
     }
     this.powder.update(dt);
     this.flakes.update(dt);
+    for (const r of this.runners) {
+      const rise = r.data.rise as number | undefined;
+      if (rise === undefined) continue;
+      const k = Math.min(1, rise + dt / 0.3);
+      r.data.rise = k < 1 ? k : undefined;
+      r.character.scale.set(1, 0.2 + 0.8 * (1 - (1 - k) ** 2), 1);
+    }
   }
 
   protected standing(p: MinigamePlayer): number | number[] {

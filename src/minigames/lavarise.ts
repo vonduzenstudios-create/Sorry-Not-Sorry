@@ -35,6 +35,7 @@ class LavaRise extends Minigame {
   private lavaY = -1.2;
   private clock = 0;
   private camY = 0;
+  private camBack = 1;
   private bubbles: THREE.Mesh[] = [];
 
   protected setup(): void {
@@ -83,12 +84,22 @@ class LavaRise extends Minigame {
     this.set.lava.position.y = this.lavaY;
   }
 
+  /**
+   * Keeps every climber in shot: frames from the lowest one (or the lava, when
+   * it's close behind them) to the highest, pulling back as they spread out.
+   */
   private placeCamera(blend: number): void {
     const live = this.alive;
-    const top = live.length ? Math.max(...live.map((p) => p.character.position.y)) : this.lavaY;
-    const want = Math.max(this.lavaY + 3.5, (top + this.lavaY) / 2 + 1.5);
+    const ys = live.map((p) => p.character.position.y);
+    const top = ys.length ? Math.max(...ys) : this.lavaY;
+    const low = ys.length ? Math.min(...ys) : this.lavaY;
+    const lo = Math.max(this.lavaY, low - 1.5);
+    const hi = Math.max(top + 2.8, lo + 7);
+    const want = (lo + hi) / 2;
+    const back = THREE.MathUtils.clamp((hi - lo) / 11, 1, 1.7);
     this.camY += (want - this.camY) * blend;
-    this.camera.position.set(0, this.camY + 9, 17);
+    this.camBack += (back - this.camBack) * blend;
+    this.camera.position.set(0, this.camY + 9 * this.camBack, 17 * this.camBack);
     this.camera.lookAt(0, this.camY + 0.5, 0);
   }
 

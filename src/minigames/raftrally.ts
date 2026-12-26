@@ -58,6 +58,8 @@ class RaftRally extends Minigame {
   private water!: THREE.Mesh;
   private wheel!: THREE.Mesh;
   private spray!: Burst;
+  private probe = new THREE.PerspectiveCamera();
+  private look = new THREE.Vector3(0, 0, -6);
   /** Autumn leaves blowing across the river, carried along with the camera. */
   private leaves = new Drift(90, [-13, 0, -22], [13, 8, 6], [1.1, -0.7, 0.4], { color: 0xffa23a, size: 0.13, opacity: 0.95 });
 
@@ -163,9 +165,24 @@ class RaftRally extends Minigame {
     const trail = Math.max(...this.rafts.map((r) => r.z));
     const mid = (lead + trail) / 2;
     const spread = trail - lead;
-    const target = new THREE.Vector3(0, 8 + spread * 0.3, mid + 11 + spread * 0.25);
+    // Pull back and up until the trailing raft and its crew stay in shot.
+    const probe = this.probe.copy(this.camera);
+    const back = this.rafts.find((r) => r.z === trail)!;
+    const target = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    const at = new THREE.Vector3();
+    for (let extra = 0; extra < 30; extra += 1) {
+      target.set(0, 8 + spread * 0.3 + extra * 0.6, mid + 11 + spread * 0.25 + extra);
+      look.set(0, 0, target.z - 17 - spread * 0.1 - extra * 0.4);
+      probe.position.copy(target);
+      probe.lookAt(look);
+      probe.updateMatrixWorld();
+      at.set(back.group.position.x, 0, trail + RAFT_L).project(probe);
+      if (at.y > -0.8) break;
+    }
     this.camera.position.lerp(target, k);
-    this.camera.lookAt(0, 0, this.camera.position.z - 17 - spread * 0.1);
+    this.look.lerp(look, k);
+    this.camera.lookAt(this.look);
   }
 
   private stroke(raft: Raft, p: MinigamePlayer): void {

@@ -395,8 +395,9 @@ function trackTexture(cuts: Cut[], rand: () => number): THREE.CanvasTexture {
     [[-15, 4.6], [-12.6, 3.2], [-9, 2.8]],
   ] as Path[]) walk(curve(p));
   // Skis carving down the west piste and across the lower meadow.
-  for (const [amp, ph] of [[1.1, 0], [0.9, 1.7], [1.2, 3.4]]) {
-    const pts = curve([[-13.5, -14.5], [-21, -10.5], [-25.5, -3], [-26, 6], [-25, 15.5], [-19, 21.5]], 160).map(([x, z], i): [number, number] => [x + Math.sin(i * 0.22 + ph) * amp, z + Math.cos(i * 0.22 + ph) * 0.3]);
+  // Same line the board's skiers ride (COURSE in mountain.ts), out to the edge of the texture.
+  for (const [amp, ph] of [[0.8, 0], [0.65, 1.7], [0.85, 3.4]]) {
+    const pts = curve([[-20.2, -15.3], [-21.4, -12.7], [-24, -10.8], [-28.4, -3], [-29, 6], [-28, 15.6], [-23.4, 24], [-25.6, 25.7], [-29.5, 25.9], [-31.5, 25.4]], 200).map(([x, z], i): [number, number] => [x + Math.sin(i * 0.22 + ph) * amp, z + Math.cos(i * 0.22 + ph) * 0.3]);
     for (const off of [-0.13, 0.13]) line(pts.map(([x, z]): [number, number] => [x + off, z]), 0.07, 'rgb(150,0,0)');
   }
   for (const p of [[[20, 25.4], [12, 27.2], [0, 28.2], [-12, 26.8]], [[-28, 21], [-22, 26.4], [-10, 28.6]]] as Path[]) {

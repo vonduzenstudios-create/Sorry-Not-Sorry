@@ -3,8 +3,10 @@ import { frostbiteTheme } from '../audio/songs/frostbite';
 import { Palette } from '../render/palette';
 import { makeCloud } from '../render/props';
 import { Model, modelMesh } from '../render/model';
+import { bevelBox, bevelCylinder } from '../render/refine';
 import { bird, flyBird, seeded, Smoke, type Bird } from './decor';
-import { C, copies, forest } from './mountainKit';
+import { Course, Loop, type CoursePoint } from './mountainCourse';
+import { C, copies, forest, strut } from './mountainKit';
 import { layout, LIFT, type Face, type MountainLayout } from './mountainLayout';
 import {
   bench,
@@ -222,9 +224,10 @@ interface Live {
   chairs: THREE.Object3D[];
   wheels: THREE.Object3D[];
   bobs: THREE.Object3D[];
-  skiers: { obj: THREE.Object3D; phase: number; speed: number; offset: number }[];
+  skiers: { obj: THREE.Object3D; phase: number }[];
+  towWheels: THREE.Object3D[];
   colony: { obj: THREE.Group; phase: number }[];
-  sliders: { obj: THREE.Group; z: number; phase: number }[];
+  skaters: { obj: THREE.Group; phase: number }[];
   yeti: THREE.Group;
   birds: Flyer[];
   clouds: { obj: THREE.Object3D; x: number; speed: number }[];
@@ -237,8 +240,74 @@ interface Live {
   rider: { kind: 'chair' | 'sled'; obj: THREE.Object3D } | null;
 }
 
-/** Line the piste skiers follow, just outside the trail. */
-const PISTE = new THREE.CatmullRomCurve3([[-17, -15.5], [-24, -10.8], [-28.4, -3], [-29, 6], [-28, 15.6], [-23.4, 24]].map(([x, z]) => new THREE.Vector3(x, 0, z)));
+/** Foot and top of the rope tow that brings skiers back up the west flank. */
+const TOW: [[number, number], [number, number]] = [[-35, 22], [-34, -15.2]];
+/** Where the tow rope runs, from the skier's line: up beside them, back down further out. */
+const ROPE = { up: -0.45, back: -1.45, y: 0.72 };
+
+/**
+ * The skiers' circuit, just outside the trail on the west: drop in from the
+ * ridge, carve down the piste, run out past the village and ride the rope
+ * tow back up. A closed loop, so nobody ever appears or vanishes.
+ */
+const COURSE = new Course([
+  { kind: 'glide', pts: [TOW[1], [-32.6, -16.5], [-28, -17], [-23.6, -16.7], [-20.2, -15.3], [-21.4, -12.7], [-24, -10.8]], speed: 2.2, sway: 0.1 },
+  { kind: 'carve', pts: [[-24, -10.8], [-28.4, -3], [-29, 6], [-28, 15.6], [-23.4, 24]], speed: 2.9, sway: 0.75 },
+  { kind: 'glide', pts: [[-23.4, 24], [-25.6, 25.7], [-29.5, 25.9], [-33.2, 24.7], TOW[0]], speed: 1.9, sway: 0.08 },
+  { kind: 'tow', pts: Array.from({ length: 10 }, (_, i) => [TOW[0][0] + ((TOW[1][0] - TOW[0][0]) * i) / 9, TOW[0][1] + ((TOW[1][1] - TOW[0][1]) * i) / 9] as [number, number]), speed: 1.7, sway: 0 },
+]);
+
+/** Lake penguins skate rings round the middle space of the ice crossing. */
+const RINK = { x: -2.4, z: 4.75, rx: 2.45, rz: 1.7 };
+
+/** Posts, rope and end wheels of the rope tow, following the ground. */
+function ropeTow(land: Land): { mesh: THREE.Mesh; wheels: THREE.Group[] } {
+  const m = new Model();
+  const [[ax, az], [bx, bz]] = TOW;
+  const len = Math.hypot(bx - ax, bz - az);
+  const n = Math.round(len / 4.6);
+  const at = (u: number, off: number, lift: number): [number, number, number] => {
+    const [x, z] = [ax + (bx - ax) * u + off, az + (bz - az) * u];
+    return [x, land.at(x - off, z) + lift, z];
+  };
+  const yaw = Math.atan2(bx - ax, bz - az);
+  const mid = (ROPE.up + ROPE.back) / 2;
+  for (let i = 0; i <= n; i++) {
+    const u = i / n;
+    const [x, y, z] = at(u, mid, 0);
+    m.add(bevelCylinder(0.07, 0.09, 1.05, 12, 0.02), C.log, { finish: 'wood', at: [x, y + 0.5, z] });
+    m.add(bevelBox(1.3, 0.09, 0.1, 0.025, 1), C.logDark, { finish: 'wood', at: [x, y + 0.99, z], rot: [0, yaw, 0] });
+    for (const off of [ROPE.up, ROPE.back]) m.add(bevelCylinder(0.06, 0.06, 0.05, 14, 0.015), C.iron, { finish: 'metal', at: [x + off - mid, y + ROPE.y + 0.08, z], rot: [0, 0, Math.PI / 2] });
+    m.add(new THREE.CylinderGeometry(0.17, 0.2, 0.08, 10), C.snow, { finish: 'earth', at: [x, y + 0.02, z] });
+  }
+  for (const off of [ROPE.up, ROPE.back])
+    for (let i = 0; i < n; i++) {
+      const a = at(i / n, off, ROPE.y);
+      const b = at((i + 1) / n, off, ROPE.y);
+      strut(m, a, b, 0.022, 0xc9b68f, { finish: 'fabric' });
+    }
+  // A wheel at each end turns the rope round, on a sturdy frame.
+  const wheels = [0, 1].map((u) => {
+    const [x, y, z] = at(u, mid, 0);
+    const r = (ROPE.back - ROPE.up) / 2;
+    const out = u ? 1 : -1;
+    // A stout post carries the wheel; a little red drive box sits on top at the foot.
+    m.add(bevelCylinder(0.11, 0.14, ROPE.y + 0.1, 14, 0.03), C.logDark, { finish: 'wood', at: [x, y + (ROPE.y + 0.1) / 2, z + out * 0.5] });
+    m.add(new THREE.CylinderGeometry(0.26, 0.3, 0.1, 14), C.stone, { finish: 'stone', at: [x, y + 0.03, z + out * 0.5] });
+    if (!u) m.add(bevelBox(0.34, 0.24, 0.34, 0.05, 2), C.red, { at: [x, y + ROPE.y + 0.3, z + out * 0.5] });
+    const w = new THREE.Group();
+    const wm = new Model();
+    wm.add(new THREE.TorusGeometry(Math.abs(r), 0.035, 8, 28), C.iron, { finish: 'metal', rot: [Math.PI / 2, 0, 0] });
+    for (let k = 0; k < 3; k++) wm.add(bevelBox(Math.abs(r) * 2, 0.04, 0.04, 0.01, 1), C.gold, { finish: 'metal', rot: [0, (k * Math.PI) / 3, 0] });
+    wm.add(bevelCylinder(0.07, 0.07, 0.12, 12, 0.02), C.gold, { finish: 'metal' });
+    w.add(modelMesh(wm.geometry()));
+    // The rope swings round the far side of the wheel, beyond the end posts.
+    w.position.set(x, y + ROPE.y + 0.08, z + out * 0.5);
+    for (const off of [ROPE.up, ROPE.back]) strut(m, at(u, off, ROPE.y), [x + off - mid, y + ROPE.y + 0.08, z + out * 0.5], 0.022, 0xc9b68f, { finish: 'fabric' });
+    return w;
+  });
+  return { mesh: modelMesh(m.geometry()), wheels };
+}
 
 function buildScenery(scene: THREE.Scene, map: MountainLayout): Live {
   const rand = seeded(0xf205);
@@ -359,10 +428,11 @@ function buildScenery(scene: THREE.Scene, map: MountainLayout): Live {
     p.scale.setScalar(0.9 + (i % 3) * 0.12);
     return { obj: p, phase: i * 1.3 };
   });
-  const sliders = [0, 1].map((i) => {
-    const p = penguin(i ? 0 : C.plum);
+  const skaters = [C.plum, 0, C.teal].map((scarf, i) => {
+    const p = penguin(scarf);
+    p.scale.setScalar(0.82);
     scene.add(p);
-    return { obj: p, z: LAKE.z - 1.5 + i * 0.75, phase: i * 3.5 };
+    return { obj: p, phase: (i * Math.PI * 2) / 3 + (i === 1 ? 0.35 : 0) };
   });
 
   // --- Cave terrace ----------------------------------------------------
@@ -424,10 +494,14 @@ function buildScenery(scene: THREE.Scene, map: MountainLayout): Live {
   scene.add(seat, toboggan);
 
   // --- Skiers on the piste -------------------------------------------------
-  const skiers = ([[C.red, C.gold], [C.blue, C.orange], [C.plum, C.teal]] as const).map(([jacket, hat], i) => {
+  const tow = ropeTow(land);
+  scene.add(tow.mesh, ...tow.wheels);
+  zones.push([TOW[0][0] - 1, TOW[0][1], 2.2], [TOW[1][0] - 1, TOW[1][1], 2.2]);
+  const crew = [[C.red, C.gold], [C.blue, C.orange], [C.plum, C.teal], [C.green, C.red], [C.orange, C.blue]] as const;
+  const skiers = crew.map(([jacket, hat], i) => {
     const obj = skier(jacket, hat);
     scene.add(obj);
-    return { obj, phase: i * 0.37, speed: 0.052 + i * 0.006, offset: (i - 1) * 0.5 };
+    return { obj, phase: (i / crew.length) * COURSE.period };
   });
 
   // --- Forests, rocks and undergrowth ---------------------------------------
@@ -440,7 +514,7 @@ function buildScenery(scene: THREE.Scene, map: MountainLayout): Live {
   const hides = (x: number, y: number, z: number, h: number, r: number) => line.some(([px, py, pz]) => pz < z && Math.abs(px - x) < 1.1 + r && y + h * 1.08 + 0.35 > py + (z - pz) * 1.02);
   const fits = (x: number, z: number, h: number, r: number, gap: number): number | null => {
     if (zones.some(([zx, zz, zr]) => Math.hypot(x - zx, z - zz) < zr + r * 0.5)) return null;
-    if (lakeEdge(x, z) < 1.1 || PISTE.points.some((p) => Math.hypot(p.x - x, p.z - z) < 2.2)) return null;
+    if (lakeEdge(x, z) < 1.1 || COURSE.trail.some(([px, pz]) => Math.hypot(px - x, pz - z) < (x < px ? 3.3 : 2.3))) return null;
     if (line.some(([px, , pz]) => Math.hypot(px - x, pz - z) < gap)) return null;
     const y = land.at(x, z);
     // Nothing takes root on a cliff.
@@ -482,7 +556,7 @@ function buildScenery(scene: THREE.Scene, map: MountainLayout): Live {
     zones.push([x, z, s + 0.2]);
   }
   rocks.forEach((g, i) => g.length && scene.add(forest(rockGeometry(i), g)));
-  for (const [x, z, s, k] of [[-20, 12.6, 1.3, 0], [14.8, 10.6, 1, 1], [-24.5, -14.6, 1.5, 1], [20.4, -17.6, 1.4, 0]] as const) place(snowRock(s, k), x, z, x, s);
+  for (const [x, z, s, k] of [[-20, 12.6, 1.3, 0], [14.8, 10.6, 1, 1], [-25.5, -20.2, 1.5, 1], [20.4, -17.6, 1.4, 0]] as const) place(snowRock(s, k), x, z, x, s);
   const small = (geo: THREE.BufferGeometry, n: number, min: number, span: number) => {
     const at: Spot[] = [];
     for (let i = 0; i < n * 20 && at.length < n; i++) {
@@ -523,26 +597,22 @@ function buildScenery(scene: THREE.Scene, map: MountainLayout): Live {
     const b = bird([0x2f5fb8, 0xb8433f, 0x2f5fb8][i], [0x1d3f86, 0x7e2a2e, 0x1d3f86][i], Palette.yellow);
     b.group.scale.setScalar(0.55);
     scene.add(b.group);
-    return { ...b, cx: [-9, 13, 0][i], cz: [6, -6, -16][i], r: 6 + i * 2, y: [9, 14, 20][i], speed: [0.34, -0.27, 0.22][i], phase: i * 2 };
+    return { ...b, cx: [-9, 13, 0][i], cz: [6, -6, -16][i], r: 6 + i * 2, y: [9, 13.5, 17.5][i], speed: [0.34, -0.27, 0.22][i], phase: i * 2 };
   });
   const snow = snowfall(rand, dot);
   scene.add(snow);
 
   return {
-    scene, land, sun, sharedSun, smokes, glows, lights: tree.lights, star: tree.star, chairs, wheels, bobs, skiers, colony, sliders, yeti: beast,
+    scene, land, sun, sharedSun, smokes, glows, lights: tree.lights, star: tree.star, chairs, wheels, bobs, skiers, towWheels: tow.wheels, colony, skaters, yeti: beast,
     birds, clouds, snow, banner: cairn.banner, flags, avalanche, seat, sled: toboggan, rider: null,
   };
 }
 
-/** Where a chair is along the lift loop at phase u: up the west cable, down the east one. */
-function placeChair(c: THREE.Object3D, u: number): void {
-  const up = u < 0.5;
-  c.position.lerpVectors(LIFT.base, LIFT.top, up ? u * 2 : 2 - u * 2);
-  c.position.x += up ? -LIFT.gauge : LIFT.gauge;
-  c.rotation.set(0, up ? Math.PI : 0, 0);
-}
+/** Chairs go up the west cable, round the top bullwheel, down the east one and round the bottom. */
+const LIFT_LOOP = new Loop(LIFT.base, LIFT.top, LIFT.gauge);
 
 const tmp = new THREE.Vector3();
+const spot: CoursePoint = { x: 0, z: 0, dx: 0, dz: 1, turn: 0, tow: 0 };
 
 function updateScenery(a: Live, t: number): void {
   // Our sun shadows wherever the shared one was aimed.
@@ -558,10 +628,9 @@ function updateScenery(a: Live, t: number): void {
   a.lights.forEach((m, i) => (m.material as THREE.MeshStandardMaterial).color.setScalar(0.45 + 0.75 * Math.max(0, Math.sin(t * 2.4 + (i * Math.PI * 2) / 3))));
   a.star.rotation.y = t * 0.6;
 
-  const loop = t * 0.012;
+  const loop = t * 0.0107;
   a.chairs.forEach((c, i) => {
-    placeChair(c, (loop + i / a.chairs.length) % 1);
-    c.rotation.x = Math.sin(t * 1.4 + i) * 0.05;
+    c.rotation.set(Math.sin(t * 1.4 + i) * 0.05, LIFT_LOOP.at(loop + i / a.chairs.length, c.position), 0);
   });
   for (const w of a.wheels) w.rotation.y = -t * 0.6;
   a.seat.visible = a.rider?.kind === 'chair';
@@ -577,21 +646,21 @@ function updateScenery(a: Live, t: number): void {
     }
   }
 
-  // Skiers link turns down the piste, then start again from the top.
+  // Skiers drop in from the ridge, link turns down the piste and ride the tow back up.
+  for (const w of a.towWheels) w.rotation.y = t * 3.4;
   for (const s of a.skiers) {
-    const k = (t * s.speed + s.phase) % 1;
-    const p = PISTE.getPointAt(k, new THREE.Vector3());
-    const d = PISTE.getTangentAt(k, tmp);
-    const turn = k * Math.PI * 18;
-    const [nx, nz] = [-d.z, d.x];
-    const sway = Math.sin(turn) * 0.75 + s.offset;
-    const [x, z] = [p.x + nx * sway, p.z + nz * sway];
-    const y = a.land.at(x, z);
-    const ahead = a.land.at(x + d.x * 0.6, z + d.z * 0.6);
-    s.obj.position.set(x, y + 0.02, z);
+    const c = COURSE.at(t + s.phase, spot);
+    const y = a.land.at(c.x, c.z);
+    const ahead = a.land.at(c.x + c.dx * 0.6, c.z + c.dz * 0.6);
+    const carve = 1 - c.tow;
+    s.obj.position.set(c.x, y + 0.02, c.z);
     s.obj.rotation.order = 'YXZ';
-    s.obj.rotation.set(Math.atan2(y - ahead, 0.6), Math.atan2(d.x, d.z) - Math.cos(turn) * 0.6, Math.cos(turn) * 0.28);
-    s.obj.visible = k > 0.015 && k < 0.985;
+    // On the rope they stand tall and lean back a touch; on the snow they lean into each turn.
+    s.obj.rotation.set(
+      Math.atan2(y - ahead, 0.6) * (1 - 0.6 * c.tow) + c.tow * 0.12,
+      Math.atan2(c.dx, c.dz) - Math.cos(c.turn) * 0.6 * carve + c.tow * 0.35,
+      Math.cos(c.turn) * 0.28 * carve,
+    );
   }
 
   for (const p of a.colony) {
@@ -601,15 +670,19 @@ function updateScenery(a: Live, t: number): void {
     p.obj.rotation.z = Math.sin(t * 5 + p.phase) * 0.05;
     head.rotation.y = Math.sin(t * 0.7 + p.phase) * 0.6;
   }
-  // Belly-sliding laps of the tarn.
-  for (const p of a.sliders) {
-    const k = (t * 0.07 + p.phase / 7) % 1;
-    const dir = k < 0.5 ? 1 : -1;
-    const u = k < 0.5 ? k * 2 : 2 - k * 2;
-    p.obj.position.set(LAKE.x - 6.4 + THREE.MathUtils.smoothstep(u, 0, 1) * 13, LAKE.y + 0.3, p.z + 2.6);
-    p.obj.rotation.set(0, (dir * Math.PI) / 2, 0);
-    p.obj.rotateX(1.45);
-    for (const f of p.obj.userData.flippers as THREE.Object3D[]) f.rotation.z = (f.userData.side as number) * (1.1 + Math.sin(t * 6) * 0.15);
+  // Penguins skate rings round the middle of the ice: push, push, glide, flippers out for balance.
+  for (const p of a.skaters) {
+    const ang = t * 0.62 + p.phase;
+    const [x, z] = [RINK.x + Math.cos(ang) * RINK.rx, RINK.z + Math.sin(ang) * RINK.rz];
+    const yaw = Math.atan2(-Math.sin(ang) * RINK.rx, Math.cos(ang) * RINK.rz);
+    const push = Math.sin(t * 3.2 + p.phase * 2);
+    p.obj.rotation.order = 'YXZ';
+    p.obj.position.set(x, LAKE.y + 0.02 + Math.abs(push) * 0.03, z);
+    p.obj.rotation.set(0.12, yaw + push * 0.18, -0.22 + push * 0.1);
+    for (const f of p.obj.userData.flippers as THREE.Object3D[]) {
+      const side = f.userData.side as number;
+      f.rotation.z = side * (0.85 + push * side * 0.25);
+    }
   }
   a.bobs.forEach((b, i) => (b.position.y = 0.05 + Math.max(0, Math.sin(t * 1.3 + i * 2)) ** 8 * -0.05 + Math.sin(t * 3 + i) * 0.01));
 
@@ -617,13 +690,14 @@ function updateScenery(a: Live, t: number): void {
   {
     const k = t % 20;
     const out = THREE.MathUtils.smoothstep(Math.min(k * 0.55, (9 - k) * 0.8), 0, 1);
-    a.yeti.visible = out > 0.01;
-    a.yeti.position.set(9.05, T2 + 0.05 + Math.abs(Math.sin(t * 5)) * 0.06 * (out < 1 ? 1 : 0), -8.7 + out * 2.05);
+    // Between visits it waits just inside, in the gloom, rather than vanishing.
+    const moving = out > 0.01 && out < 1;
+    a.yeti.position.set(9.05, T2 + 0.05 + Math.abs(Math.sin(t * 5)) * 0.06 * (moving ? 1 : 0), -8.7 + out * 2.05);
     const arms = a.yeti.userData.arms as THREE.Object3D[];
     const wave = k > 2.4 && k < 7;
     arms[1].rotation.z = wave ? 2.3 + Math.sin(t * 9) * 0.35 : 0.15;
     arms[0].rotation.z = -0.15;
-    a.yeti.rotation.z = Math.sin(t * (out < 1 ? 5 : 1.5)) * 0.05;
+    a.yeti.rotation.z = Math.sin(t * (moving ? 5 : 1.5)) * (moving ? 0.05 : 0.025);
   }
 
   a.banner.rotation.y = Math.sin(t * 0.8) * 0.18 - 0.1;

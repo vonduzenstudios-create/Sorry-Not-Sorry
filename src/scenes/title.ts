@@ -37,8 +37,9 @@ export class TitleScene implements Scene {
     const island = makeIsland(6);
     this.scene.add(island);
 
-    this.star = makeStar(1.1);
-    this.star.position.set(0, 3.2, 0);
+    // Low over the middle of the island, so the logo never hides it.
+    this.star = makeStar(0.9);
+    this.star.position.set(0, 1.7, 0);
     this.scene.add(this.star);
 
     this.die = makeDie(1.1);
@@ -59,6 +60,7 @@ export class TitleScene implements Scene {
 
     for (let i = 0; i < 6; i++) {
       const cloud = makeCloud(1 + (i % 3) * 0.4);
+      cloud.userData.size = cloud.scale.x;
       cloud.position.set(-30 + i * 12, 4 + (i % 2) * 5, -18 - (i % 3) * 6);
       this.scene.add(cloud);
       this.clouds.push(cloud);
@@ -123,7 +125,7 @@ export class TitleScene implements Scene {
     this.camera.lookAt(0, 1.6, 0);
 
     this.star.rotation.y = t * 1.4;
-    this.star.position.y = 3.2 + Math.sin(t * 2) * 0.25;
+    this.star.position.y = 1.7 + Math.sin(t * 2) * 0.2;
     this.die.rotation.set(t * 0.9, t * 1.3, 0);
     this.die.position.y = 1.8 + Math.sin(t * 2.4 + 1) * 0.3;
 
@@ -132,12 +134,20 @@ export class TitleScene implements Scene {
     this.characters.forEach((c, i) => {
       c.pose = i === star ? 'cheer' : (i + Math.floor(t / 2.5)) % 3 === 0 ? 'wave' : 'idle';
       c.setExpression(i === star ? 'happy' : 'neutral');
+      // Everyone keeps turning to face the orbiting camera, so we see faces, not backs.
+      const yaw = Math.atan2(this.camera.position.x - c.position.x, this.camera.position.z - c.position.z);
+      let d = yaw - c.rotation.y;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      c.rotation.y += d * Math.min(1, dt * 3);
       c.update(dt);
     });
 
+    // Clouds drift across and shrink away at the far edges before wrapping round, so none pops.
     for (const c of this.clouds) {
       c.position.x += dt * 0.8;
-      if (c.position.x > 40) c.position.x = -40;
+      if (c.position.x > 42) c.position.x = -42;
+      const edge = Math.min(1, Math.max(0, (42 - Math.abs(c.position.x)) / 8));
+      c.scale.setScalar(Math.max(0.01, edge * (c.userData.size as number)));
     }
 
     this.updateMenu();

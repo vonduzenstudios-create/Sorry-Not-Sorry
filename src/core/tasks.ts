@@ -47,6 +47,7 @@ export class Tasks {
 }
 
 export const easeInOut = (k: number): number => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
+export const easeIn = (k: number): number => k * k * k;
 export const easeOut = (k: number): number => 1 - Math.pow(1 - k, 3);
 export const linear = (k: number): number => k;
 export const easeOutBack = (k: number): number => {

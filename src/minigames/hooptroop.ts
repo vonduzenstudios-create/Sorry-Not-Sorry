@@ -12,6 +12,8 @@ const RIM_Y = 3.1;
 const ZONE = 0.78;
 const METER_H = 1.6;
 const FLIGHT = 0.85;
+/** Seconds for a ball to bounce back to its shooter. */
+const RETURN = 0.3;
 
 interface Shot {
   from: THREE.Vector3;
@@ -165,8 +167,12 @@ class HoopTroop extends Minigame {
           s.ball.position.lerpVectors(sh.to, sh.bounce, k);
           if (!sh.make) s.ball.position.y += Math.sin(k * Math.PI) * 0.8;
           if (k >= 1) {
+            // The ball bounces back to the shooter's hands instead of popping there.
             s.rest += dt;
-            if (s.rest > 0.25) {
+            const r = Math.min(1, s.rest / RETURN);
+            s.ball.position.lerpVectors(sh.bounce, this.hand(p), r);
+            s.ball.position.y += Math.sin(r * Math.PI) * 1.1;
+            if (s.rest >= RETURN) {
               s.rest = 0;
               this.newAim(p, s);
             }

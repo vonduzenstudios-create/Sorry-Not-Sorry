@@ -20,6 +20,8 @@ const SPAWN_Z = -70;
 const DRIFT_SPEED = FORWARD * 0.5;
 /** Gliders hang at this depth; the world moves past them. */
 const LANE_Z = 0;
+/** New rings and storms swell out of the haze instead of popping in. */
+const grow = (z: number) => THREE.MathUtils.smoothstep(z, SPAWN_Z, SPAWN_Z + 14) * 0.99 + 0.01;
 /** Body center offset from the character's feet, for ring checks. */
 const BODY_Y = 1.1;
 
@@ -110,6 +112,7 @@ class SkyGlider extends Minigame {
     const radius = gold ? 0.95 : 1.35;
     const mesh = makeHoop(radius, gold);
     mesh.position.set((rng.next() * 2 - 1) * (X_MAX - 1), Y_MIN + 0.8 + rng.next() * (Y_MAX - Y_MIN - 1.6), z);
+    mesh.scale.setScalar(grow(z));
     this.scene.add(mesh);
     this.rings.push({ mesh, radius, value: gold ? 3 : 1, taken: false, fade: 0 });
   }
@@ -124,6 +127,7 @@ class SkyGlider extends Minigame {
     bolt.add(flash);
     mesh.add(makeThunderhead(), bolt);
     mesh.position.set((rng.next() * 2 - 1) * (X_MAX - 1.5), Y_MIN + 1 + rng.next() * (Y_MAX - Y_MIN - 2), SPAWN_Z);
+    mesh.scale.setScalar(grow(SPAWN_Z));
     this.scene.add(mesh);
     this.storms.push({ mesh, radius: 1.3, bolt });
   }
@@ -257,9 +261,10 @@ class SkyGlider extends Minigame {
       const before = r.mesh.position.z;
       r.mesh.position.z += step;
       if (r.taken) {
+        // Swell as it's taken, then shrink away into the sparks.
         r.fade += dt;
-        r.mesh.scale.setScalar(1 + r.fade * 3);
-        r.mesh.visible = r.fade < 0.3;
+        r.mesh.scale.setScalar(r.fade < 0.12 ? 1 + r.fade * 5 : 1.6 * Math.max(0, 1 - (r.fade - 0.12) / 0.22));
+        r.mesh.visible = r.fade < 0.34;
       } else if (before < LANE_Z && r.mesh.position.z >= LANE_Z) {
         // Crossed the gliders' plane this frame: whoever is closest inside it takes it.
         let winner: MinigamePlayer | null = null;
@@ -284,6 +289,7 @@ class SkyGlider extends Minigame {
       }
       // Missed rings shrink away instead of flying into the camera.
       if (!r.taken && r.mesh.position.z > LANE_Z + 0.5) r.mesh.scale.setScalar(Math.max(0.01, 1 - (r.mesh.position.z - LANE_Z) / 4));
+      else if (!r.taken) r.mesh.scale.setScalar(grow(r.mesh.position.z));
       if (r.mesh.position.z > LANE_Z + 4) {
         this.scene.remove(r.mesh);
         this.rings.splice(this.rings.indexOf(r), 1);
@@ -308,6 +314,7 @@ class SkyGlider extends Minigame {
         }
       }
       if (sz > LANE_Z + 1) s.mesh.scale.setScalar(Math.max(0.01, 1 - (sz - LANE_Z - 1) / 3));
+      else s.mesh.scale.setScalar(grow(sz));
       if (sz > LANE_Z + 4) {
         this.scene.remove(s.mesh);
         this.storms.splice(this.storms.indexOf(s), 1);

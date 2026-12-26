@@ -362,15 +362,72 @@ export function makeStatusView(): StatusView {
   return { root, bubble, mirror, spores, net, dizzy };
 }
 
-export function animateStatus(v: StatusView, t: number): void {
-  if (v.bubble.visible) v.bubble.scale.setScalar(1 + Math.sin(t * 3) * 0.03);
-  if (v.mirror.visible) v.mirror.rotation.y = t * 1.6;
+/** Which effects a player shows right now; `animateStatus` fades each one in or out to match. */
+export interface StatusShown {
+  bubble: boolean;
+  mirror: boolean;
+  spores: boolean;
+  net: boolean;
+  dizzy: boolean;
+}
+
+/**
+ * Per-frame look of a player's effects. Each one grows in when it starts and
+ * shrinks or bursts away when it ends, instead of blinking on and off.
+ * `userData.boost` on the bubble or mirror swells it for a hit.
+ */
+export function animateStatus(v: StatusView, t: number, dt: number, shown: StatusShown): void {
+  const fade = (o: THREE.Object3D, on: boolean, speed = 7): number => {
+    const k0 = (o.userData.k as number | undefined) ?? 0;
+    let k = k0 + ((on ? 1 : 0) - k0) * Math.min(1, dt * speed);
+    if (on && k > 0.995) k = 1;
+    if (!on && k < 0.02) k = 0;
+    o.userData.k = k;
+    o.userData.on = on;
+    o.visible = k > 0;
+    return k;
+  };
+  const grow = (k: number) => Math.max(0.01, easeOutBack(k));
+
+  const kb = fade(v.bubble, shown.bubble, shown.bubble ? 6 : 9);
+  if (v.bubble.visible) {
+    const boost = (v.bubble.userData.boost as number | undefined) ?? 1;
+    // Ending: it swells and thins out like a bubble popping, rather than shrinking away.
+    const size = shown.bubble ? grow(kb) : 1 + (1 - kb) * 0.7;
+    v.bubble.scale.setScalar(size * boost * (1 + Math.sin(t * 3) * 0.03));
+    (v.bubble.material as THREE.MeshStandardMaterial).opacity = 0.28 * (shown.bubble ? Math.min(1, kb * 2) : kb);
+  }
+  const km = fade(v.mirror, shown.mirror);
+  if (v.mirror.visible) {
+    const boost = (v.mirror.userData.boost as number | undefined) ?? 1;
+    v.mirror.scale.setScalar((shown.mirror ? 1 + (1 - km) * 1.2 : Math.max(0.01, km)) * boost);
+    v.mirror.rotation.y = t * 1.6 + (1 - km) * 3;
+  }
+  const ks = fade(v.spores, shown.spores, 4);
   if (v.spores.visible)
     for (const s of v.spores.children) {
       const ph = s.userData.phase as number;
       const k = (t * 0.5 + ph / 6) % 1;
       s.position.set(Math.cos(ph * 2.1 + t) * 0.5, 0.6 + k * 1.8, Math.sin(ph * 2.1 + t) * 0.5);
-      (s as THREE.Sprite).material.opacity = Math.sin(k * Math.PI) * 0.9;
+      (s as THREE.Sprite).material.opacity = Math.sin(k * Math.PI) * 0.9 * ks;
     }
-  if (v.dizzy.visible) v.dizzy.rotation.y = t * 4;
+  const kn = fade(v.net, shown.net);
+  if (v.net.visible) {
+    // Drops over the player, and slides down off them when it lets go.
+    v.net.scale.setScalar(0.8 * (shown.net ? grow(kn) : 1));
+    v.net.position.y = shown.net ? (1 - kn) * 1.5 : -(1 - kn) * 0.6;
+    v.net.scale.y *= shown.net ? 1 : kn;
+  }
+  const kd = fade(v.dizzy, shown.dizzy);
+  if (v.dizzy.visible) {
+    v.dizzy.rotation.y = t * 4;
+    v.dizzy.scale.setScalar(Math.max(0.01, shown.dizzy ? grow(kd) : kd));
+  }
+}
+
+/** Overshoots a little and settles, for things popping into view. */
+function easeOutBack(k: number): number {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2);
 }

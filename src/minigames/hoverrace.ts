@@ -98,6 +98,11 @@ interface Rider {
   done: boolean;
 }
 
+/** The overhead view that shows the whole course, and how close the camera may lean in. */
+const OVERVIEW_AIM = new THREE.Vector3(0, 0, -3.2);
+const OVERVIEW_OFFSET = new THREE.Vector3(0, 39, 19.7);
+const CLOSEST = 0.56;
+
 const wrap = (i: number) => ((i % SAMPLES) + SAMPLES) % SAMPLES;
 
 /**
@@ -116,6 +121,8 @@ class HoverRace extends Minigame {
   private exhaust = 0;
   private board!: HTMLDivElement;
   private lastHud = '';
+  private camAim = OVERVIEW_AIM.clone();
+  private camZoom = 1;
 
   protected setup(): void {
     const curve = new THREE.CatmullRomCurve3(
@@ -146,10 +153,33 @@ class HoverRace extends Minigame {
       this.riders.set(p, { board, vel: new THREE.Vector3(), idx, prog: -back, turbo: 1, boost: 0, out: 0, safe: 0, done: false });
     });
 
-    this.camera.position.set(0, 39, 16.5);
-    this.camera.lookAt(0, 0, -3.2);
+    this.camera.position.copy(OVERVIEW_AIM).add(OVERVIEW_OFFSET);
+    this.camera.lookAt(OVERVIEW_AIM);
     this.board = scorePanel(this.overlay);
     this.renderHud();
+  }
+
+  /**
+   * Leans in on the pack while it's bunched up, so the riders read as
+   * characters, and pulls back to the whole course as it spreads out.
+   */
+  private follow(dt: number): void {
+    const on = this.players.filter((p) => this.riders.get(p)!.out <= 0);
+    if (!on.length) return;
+    const box = new THREE.Box3();
+    for (const p of on) box.expandByPoint(p.character.position);
+    const size = box.getSize(new THREE.Vector3());
+    const spread = Math.max(size.x, size.z * 1.7);
+    const zoom = THREE.MathUtils.clamp((spread + 14) / 44, CLOSEST, 1);
+    // Look a little ahead of the pack, so a chasing camera doesn't leave riders at the edge.
+    const lead = new THREE.Vector3();
+    for (const p of on) lead.add(this.riders.get(p)!.vel);
+    const centre = box.getCenter(new THREE.Vector3()).setY(0).addScaledVector(lead.setY(0), 0.35 / on.length);
+    const aim = OVERVIEW_AIM.clone().lerp(centre, (1 - zoom) / (1 - CLOSEST));
+    this.camZoom += (zoom - this.camZoom) * Math.min(1, dt * 1.5);
+    this.camAim.lerp(aim, Math.min(1, dt * 3.5));
+    this.camera.position.copy(this.camAim).addScaledVector(OVERVIEW_OFFSET, this.camZoom);
+    this.camera.lookAt(this.camAim);
   }
 
   /** Unit vector pointing to the left of the track at a sample. */
@@ -393,6 +423,7 @@ class HoverRace extends Minigame {
     }
     this.lagoon.tick(this.t);
     this.sparks.tick(dt);
+    this.follow(dt);
     // Thruster trails for anyone on turbo or a boost.
     this.exhaust += dt;
     if (this.exhaust > 0.03) {

@@ -3,7 +3,7 @@ import { peekabooTheme } from '../audio/songs/minigameThemes';
 import { css } from '../render/palette';
 import { blend, block, ellipsoid, limb, ripple, type V3 } from '../render/sculpt';
 import { DIRS, dirPressed, scorePanel, type Dir } from './common';
-import { arrowSign, brass, BRASS, buildSet, bumps, dice, glowLight, iron, IRON, lantern, light, Motes, pine, rich, terrain, tintArrow, type Stage } from './stagecraft';
+import { arrowSign, brass, BRASS, buildSet, Bursts, bumps, dice, glowLight, iron, IRON, lantern, light, Motes, pine, rich, terrain, tintArrow, type Stage } from './stagecraft';
 import { Minigame, type MinigameDef, type MinigamePlayer } from './types';
 
 const ROUNDS = 5;
@@ -169,6 +169,9 @@ class PeekabooPanic extends Minigame {
   private arrows = new Map<MinigamePlayer, THREE.Mesh>();
   private lamps: THREE.PointLight[] = [];
   private flies!: Motes;
+  private puffs!: Bursts;
+  /** The first round's call waits for the game to start, so it isn't shown over the preview. */
+  private started = false;
   private eyes: THREE.Mesh[] = [];
   private board!: HTMLDivElement;
   private callout!: HTMLDivElement;
@@ -199,6 +202,7 @@ class PeekabooPanic extends Minigame {
     this.scene.add(moon);
     this.lamps = [[-7.1, 3, 1.7], [7.1, 3, 1.7]].map((at) => glowLight(this.scene, at as unknown as V3, 0xffa850, 16, 11));
     this.lamps.push(glowLight(this.scene, [0, 1.1, 0.1], 0xffa850, 5, 6));
+    this.puffs = new Bursts(this.scene, 140);
     this.flies = new Motes(this.scene, 46, 0xd8ff7a, { min: [-9, 0.3, -7], max: [9, 3.6, 5] }, 0.08, 0.045);
 
     // Somebody is always peeking out of the hedges.
@@ -241,6 +245,7 @@ class PeekabooPanic extends Minigame {
     this.callout.className = 'mg-callout';
     this.overlay.appendChild(this.callout);
     this.newRound();
+    this.callout.textContent = '';
   }
 
   private addArrow(p: MinigamePlayer, at: THREE.Vector3, size: number): void {
@@ -283,6 +288,10 @@ class PeekabooPanic extends Minigame {
   }
 
   play(dt: number): void {
+    if (!this.started) {
+      this.started = true;
+      this.callout.textContent = `Round ${this.round} of ${ROUNDS}: pick a direction!`;
+    }
     this.timer += dt;
     if (this.phase === 'pick') {
       let changed = false;
@@ -369,16 +378,26 @@ class PeekabooPanic extends Minigame {
       r.character.rotation.y += dt * 10;
       r.character.scale.setScalar(Math.max(0.01, 1 - z * 1.2));
       this.arrows.get(r)!.visible = false;
-      if (z > 0.85) r.character.visible = false;
+      if (z > 0.85 && r.character.visible) {
+        // Gone in a puff of smoke and glitter, not just blinked out.
+        r.character.visible = false;
+        this.puff(r.character.position.clone().setY(r.character.position.y + 0.6), r);
+      }
     }
     this.lamps.forEach((l, i) => (l.intensity = (i < 2 ? 16 : 5) * (1 + Math.sin(this.t * 7 + i * 2) * 0.05 + Math.sin(this.t * 17 + i) * 0.03)));
     this.flies.update(dt);
+    this.puffs.update(dt);
     this.eyes.forEach((e, i) => {
       const beat = (this.t * 0.45 + i * 0.37) % 1;
       const blink = Math.min(1, Math.abs(beat - 0.5) * 30);
       e.scale.y = (e.userData.size as number) * Math.max(0.06, blink);
       e.rotation.y = Math.sin(this.t * 0.6 + i * 2) * 0.4;
     });
+  }
+
+  private puff(at: THREE.Vector3, p: MinigamePlayer): void {
+    this.puffs.fire(at, [0xe9e4f5, 0xcfc8e6, 0xb3abd0], 22, 3.2, 0.2);
+    this.puffs.fire(at, [rich(p.character.def.colors.accent), 0xfff2b0], 12, 4.5, 0.08);
   }
 
   protected finish(winners: MinigamePlayer[]): void {
@@ -394,6 +413,8 @@ class PeekabooPanic extends Minigame {
       r.character.scale.setScalar(1);
       r.character.position.y = 0.3;
       r.character.rotation.y = 0;
+      r.character.visible = true;
+      this.puff(r.character.position.clone().setY(0.9), r);
     }
     this.finish(this.runners);
   }
