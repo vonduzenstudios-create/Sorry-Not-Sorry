@@ -16,6 +16,8 @@ const GRAVITY = 26;
 const CLEAR = 0.6;
 const BAR_Y = 0.35;
 const SECOND_BAR_AT = 14;
+/** Seconds the second hand takes to swing out before it moves. */
+const UNFOLD = 1.2;
 
 interface Bar {
   pivot: THREE.Group;
@@ -258,6 +260,8 @@ class SweepLeap extends Minigame {
 
   protected setup(): void {
     this.buildTower();
+    // Which gap the hands start in changes each round, so no seat is always swept last.
+    const start = Math.PI / 4 + Math.floor(this.game.rng.next() * 4) * (Math.PI / 2);
     for (let i = 0; i < 2; i++) {
       const pivot = new THREE.Group();
       const bar = i ? hand(0xb8263c, 0xf4d27a) : hand(0x2b4fa8, BRASS);
@@ -266,13 +270,15 @@ class SweepLeap extends Minigame {
       pivot.visible = i === 0;
       this.scene.add(pivot);
       // Start between the players, never on top of one.
-      this.bars.push({ pivot, angle: Math.PI / 4 + i * Math.PI, dir: i ? -0.8 : 1, on: i === 0 });
+      this.bars.push({ pivot, angle: start + i * Math.PI, dir: i ? -0.8 : 1, on: i === 0 });
     }
 
     ring(this.players, 4.2);
     for (const p of this.players) {
       p.data.vy = 0;
       p.data.react = 0.25;
+      // Where on the face each CPU likes to stand.
+      p.data.want = 4 + this.game.rng.next() * 0.6;
     }
     this.camera.position.set(0, 15, 14);
     this.camera.lookAt(0, 0, 0.5);
@@ -340,7 +346,7 @@ class SweepLeap extends Minigame {
   private cpu(p: MinigamePlayer): { move: THREE.Vector3; jump: boolean } {
     const pos = p.character.position;
     const r = Math.hypot(pos.x, pos.z);
-    const want = 4 + (p.seat % 2) * 0.6;
+    const want = p.data.want as number;
     const move = new THREE.Vector3(pos.x, 0, pos.z).normalize().multiplyScalar(THREE.MathUtils.clamp((want - r) * 0.4, -0.5, 0.5));
     const jump = (p.data.vy as number) === 0 && pos.y === 0 && this.eta(pos) < (p.data.react as number);
     if (jump) {
@@ -356,10 +362,17 @@ class SweepLeap extends Minigame {
     this.speed = 1.5 + this.clock * 0.07;
     const prev = this.bars.map((b) => b.angle);
     for (const b of this.bars) {
-      if (!b.on && this.clock >= SECOND_BAR_AT && b.dir < 0) {
-        b.on = true;
+      if (!b.on && b.dir < 0 && this.clock >= SECOND_BAR_AT - UNFOLD) {
+        // The second hand swings out from the spindle before it starts sweeping.
+        if (!b.pivot.visible) this.game.audio.play('select');
         b.pivot.visible = true;
-        this.game.audio.play('boom');
+        const k = Math.min(1, (this.clock - SECOND_BAR_AT + UNFOLD) / UNFOLD);
+        b.pivot.scale.set(1 - (1 - k) ** 3, 1, 1);
+        if (this.clock >= SECOND_BAR_AT) {
+          b.on = true;
+          b.pivot.scale.set(1, 1, 1);
+          this.game.audio.play('boom');
+        }
       }
       if (b.on) b.angle = wrap(b.angle + this.speed * b.dir * dt);
       b.pivot.rotation.y = -b.angle;

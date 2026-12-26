@@ -146,7 +146,7 @@ class SniperTower extends Minigame {
   }
 
   private renderScore(): void {
-    this.board.textContent = this.runners.map((r) => `${r.character.def.name} ${'♥'.repeat(LIVES - (r.data.hits as number))}${'·'.repeat(r.data.hits as number)}`).join('   ');
+    this.board.textContent = this.runners.map((r) => `${r.character.def.name} ${'♥'.repeat(LIVES - (r.data.hits as number))}${'♡'.repeat(r.data.hits as number)}`).join('   ');
   }
 
   private fire(): void {

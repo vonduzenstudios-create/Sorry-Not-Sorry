@@ -221,6 +221,8 @@ function wreck(): THREE.Mesh {
  * your team's chest. Shove a carrier with A to make them drop it. Most gems wins.
  */
 class TreasureHaul extends Minigame {
+  /** Gems on their way into a chest, purely for show. */
+  private stowing: { mesh: THREE.Mesh; from: THREE.Vector3; to: THREE.Vector3; t: number }[] = [];
   readonly timeLimit = 35;
   private gems: Gem[] = [];
   private spawn = 0;
@@ -338,6 +340,8 @@ class TreasureHaul extends Minigame {
     const big = rng.next() < 0.18;
     const mesh = gemModel(big ? 0xf0283c : [0x2f8ff0, 0x22c48a, 0x9a4af0][rng.int(0, 2)], big);
     mesh.position.set(rng.range(-3.5, 3.5), 0.4, rng.range(-HALF_Z + 1, HALF_Z - 1));
+    // Washes up small and swells to size rather than popping in.
+    mesh.scale.setScalar(0.05);
     this.scene.add(mesh);
     this.gems.push({ mesh, value: big ? 3 : 1, holder: null, cool: 0 });
   }
@@ -462,7 +466,8 @@ class TreasureHaul extends Minigame {
           h.data.carry = null;
           this.bursts.add(this.chestPos(h.team).setY(1), [0xffd050, 0xffb020, 0xfff0a0], 0.9, 0.6, 18);
           h.character.setExpression('happy');
-          this.scene.remove(g.mesh);
+          // The gem hops off the carrier's head into the chest instead of vanishing.
+          this.stowing.push({ mesh: g.mesh, from: g.mesh.position.clone(), to: this.chestPos(h.team).setY(0.7), t: 0 });
           this.gems.splice(this.gems.indexOf(g), 1);
           this.game.audio.play('coin');
           this.renderScore();
@@ -489,9 +494,21 @@ class TreasureHaul extends Minigame {
     this.bursts.update(dt);
     for (const g of this.gems) {
       g.mesh.rotation.y += dt * 3;
+      if (g.mesh.scale.x < 1) g.mesh.scale.setScalar(Math.min(1, g.mesh.scale.x + dt * 3.5));
       if (!g.holder) g.mesh.position.y = 0.45 + Math.sin(this.t * 4 + g.mesh.position.x) * 0.1;
     }
     for (const p of this.players) if (p.data.carry && (p.data.stun as number) <= 0 && p.character.pose === 'idle') p.character.pose = 'jump';
+    for (const s of [...this.stowing]) {
+      s.t = Math.min(1, s.t + dt / 0.35);
+      s.mesh.position.lerpVectors(s.from, s.to, s.t);
+      s.mesh.position.y += Math.sin(s.t * Math.PI) * 1.1;
+      s.mesh.rotation.y += dt * 9;
+      s.mesh.scale.setScalar(1 - s.t * s.t * 0.85);
+      if (s.t >= 1) {
+        this.scene.remove(s.mesh);
+        this.stowing.splice(this.stowing.indexOf(s), 1);
+      }
+    }
   }
 
   protected standing(p: MinigamePlayer): number | number[] {

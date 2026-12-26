@@ -215,7 +215,9 @@ class SpikeRoller extends Minigame {
       p.character.rotation.y = 0;
       p.data.vy = 0;
       p.data.react = 0.2;
-      p.data.home = new THREE.Vector3((i - (n - 1) / 2) * 2.4, 0, 0.5);
+      // CPUs settle at a spot of their own each round, so no seat is stuck out on the wing.
+      const rng = this.game.rng;
+      p.data.home = new THREE.Vector3(rng.range(-2.6, 2.6), 0, rng.range(-1.6, 2));
     });
     this.camera.position.set(0, 17, 15);
     this.camera.lookAt(0, 0, 0.8);

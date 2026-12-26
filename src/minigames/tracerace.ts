@@ -51,6 +51,9 @@ interface Desk {
   hit: boolean[];
   off: number;
   done: boolean;
+  /** How far off the line the pen has wandered, summed over time spent moving. */
+  err: number;
+  moving: number;
   /** When the player put the pen down; ties on score go to the quicker hand. */
   doneAt: number;
   /** Pen position relative to the desk center (x, z). */
@@ -316,8 +319,9 @@ class TraceRace extends Minigame {
       // CPU hands: steadier ones trace faster and wander off the line less.
       p.data.skill = 0.6 + this.game.rng.next() * 0.32;
     });
-    this.camera.position.set(0, 17, 9);
-    this.camera.lookAt(0, 0, 0.4);
+    // Pulled back a touch so the score strip under the clock clears the top desks.
+    this.camera.position.set(0, 21.5, 11);
+    this.camera.lookAt(0, 0, -1.7);
     this.board = document.createElement('div');
     this.board.className = 'mg-score panel';
     this.overlay.appendChild(this.board);
@@ -379,20 +383,21 @@ class TraceRace extends Minigame {
     trail.frustumCulled = false;
     trail.receiveShadow = true;
     this.scene.add(trail);
-    return { origin, pen, trail, inked: 0, last: null, hit: this.outline.map(() => false), off: 0, done: false, doneAt: Infinity, at: start.clone() };
+    return { origin, pen, trail, inked: 0, last: null, hit: this.outline.map(() => false), off: 0, err: 0, moving: 0, done: false, doneAt: Infinity, at: start.clone() };
   }
 
-  /** Percent traced, minus a penalty for time spent off the line. */
+  /** Percent traced, minus penalties for time spent off the line and for a shaky hand. */
   private score(d: Desk): number {
     const covered = d.hit.filter(Boolean).length / SAMPLES;
-    return Math.max(0, Math.round(covered * 100 - d.off * 12));
+    const shake = d.moving > 0 ? Math.max(0, d.err / d.moving - 0.07) * 70 : 0;
+    return Math.max(0, Math.round(covered * 100 - d.off * 12 - shake));
   }
 
   private renderScore(): void {
     this.board.innerHTML = this.players
       .map((p) => {
         const d = this.desks.get(p)!;
-        return `<span style="color:${css(p.character.def.colors.accent)}">${this.score(d)}%${d.done ? ' ✓' : ''}</span>`;
+        return `<span style="color:${css(p.character.def.colors.accent)};white-space:nowrap">${this.score(d)}%${d.done ? '&nbsp;✓' : ''}</span>`;
       })
       .join('');
   }
@@ -448,6 +453,8 @@ class TraceRace extends Minigame {
             changed = true;
           }
         });
+        d.err += nearest * dt;
+        d.moving += dt;
         if (nearest > OFF) {
           d.off += dt;
           changed = true;

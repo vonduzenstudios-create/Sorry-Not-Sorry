@@ -63,17 +63,20 @@ class RocketRodeo extends Minigame {
     ring(this.players, 5.5);
     for (const p of this.players) {
       const pos = p.character.position;
-      const heading = Math.atan2(-pos.x, -pos.z);
+      // Roughly at the middle, not dead on it: a perfect four-way crash would be
+      // settled by whoever the collision loop happens to handle first.
+      const heading = Math.atan2(-pos.x, -pos.z) + this.game.rng.range(-0.3, 0.3);
       const { mesh, flame } = this.buildRocket(p.character.def.colors.accent);
       mesh.position.set(pos.x, RIDE_Y, pos.z);
       mesh.rotation.y = heading;
       p.character.position.y = RIDE_Y + 0.25;
       this.scene.add(mesh);
-      this.rockets.set(p, { mesh, flame, heading, vel: new THREE.Vector3(), boost: 0, cooldown: 0.5 + p.seat * 0.2 });
+      this.rockets.set(p, { mesh, flame, heading, vel: new THREE.Vector3(), boost: 0, cooldown: 0.5 + this.game.rng.next() * 0.6 });
       p.character.scale.setScalar(0.75);
       p.data.react = 0;
       // How long a CPU lines up a rival before it boosts in: every rider gets a fair draw.
       p.data.patience = 9 + this.game.rng.next() * 6;
+      p.data.wobble = this.game.rng.next() * Math.PI * 2;
     }
     this.camera.position.set(0, 19, 16);
     this.camera.lookAt(0, 0, 0.5);
@@ -149,7 +152,7 @@ class RocketRodeo extends Minigame {
     const dist = to.length();
     to.normalize();
     // A slow per-seat wobble so CPUs miss now and then.
-    to.applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.sin(this.clock * 1.3 + p.seat * 2) * 0.35);
+    to.applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.sin(this.clock * 1.3 + (p.data.wobble as number)) * 0.35);
     const aligned = to.dot(forward) > 0.93;
     let boost = false;
     if (aligned && dist < 5 && r.cooldown <= 0) {
