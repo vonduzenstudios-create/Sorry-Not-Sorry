@@ -39,9 +39,9 @@ class BumperBrawl extends Minigame {
       p.data.phase = rng.next() * 6.28;
       p.data.retarget = 0;
     }
-    // Framed a little toward the far rim, so riders up there stay clear of the clock.
-    this.camera.position.set(0, 17.5, 14.6);
-    this.camera.lookAt(0, 0, -0.8);
+    // Pulled back a touch so riders on the far rim stay clear of the clock.
+    this.camera.position.set(0, 20, 17);
+    this.camera.lookAt(0, 0, 0.2);
   }
 
   /**
