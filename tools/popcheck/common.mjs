@@ -37,7 +37,7 @@ export const installChecker = () => {
     const tmp = new V();
     const seen = (p) => mats.some((M) => { tmp.copy(p).applyMatrix4(M); return Math.abs(tmp.x) < 1 && Math.abs(tmp.y) < 1 && tmp.z < 1; });
     const live = new Set();
-    const at = { t: +sc.t.toFixed(1), turn: sc.turn };
+    const at = { t: +(P.now ?? sc.t).toFixed(1), turn: sc.turn };
     sc.scene.traverse((o) => {
       if (!(o.isMesh || o.isSprite || o.isPoints) || o.isInstancedMesh) return;
       live.add(o);

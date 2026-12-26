@@ -25,6 +25,7 @@ const list = await page.evaluate((secs) => {
     const t = sc.t + f / 30;
     sc.board.updateScenery?.(t);
     sc.rules?.update?.(t, 1 / 30);
+    window.__pop.now = t;
     window.__pop.check(mats);
   }
   return window.__pop.list();
