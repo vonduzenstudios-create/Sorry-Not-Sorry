@@ -127,9 +127,16 @@ export class Input {
     window.addEventListener('blur', () => this.keys.clear());
   }
 
-  /** Keyboard first, then gamepads in connection order. */
+  /**
+   * Gamepads that are plugged in right now. A pad that drops out (a wireless
+   * pad going to sleep, a loose cable) keeps its Controller, so when it comes
+   * back on the same slot its player is still holding it.
+   */
+  private live = new Set<number>();
+
+  /** Keyboard first, then connected gamepads in slot order. */
   get controllers(): Controller[] {
-    return [this.keyboard, ...this.pads.values()];
+    return [this.keyboard, ...[...this.pads.entries()].filter(([i]) => this.live.has(i)).map(([, c]) => c)];
   }
 
   anyPressed(): boolean {
@@ -180,8 +187,10 @@ export class Input {
         buttons,
       });
     }
-    for (const index of [...this.pads.keys()]) {
-      if (!seen.has(index)) this.pads.delete(index);
+    // A pad that went away lets go of every button, so nobody is left running or holding A.
+    for (const [index, c] of this.pads) {
+      if (!seen.has(index) && this.live.has(index)) c.apply({ stickX: 0, stickY: 0, buttons: emptyButtons() });
     }
+    this.live = seen;
   }
 }
