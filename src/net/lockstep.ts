@@ -13,6 +13,8 @@ const TIMEOUT = 12000;
 const HOST_TIMEOUT = 20000;
 /** Host: while stalled, tell guests we're still here this often (ms). */
 const PING_EVERY = 1000;
+/** How long (ms) a peer that said it is busy building a scene may go quiet. */
+const BUSY_GRACE = 45000;
 /** Frames the host waits for everyone at a barrier before releasing it anyway. */
 const BARRIER_TIMEOUT = 60 * 8;
 
@@ -91,6 +93,8 @@ export class Lockstep {
   finished = false;
   /** performance.now() of the last message from each link. */
   private lastSeen: number[];
+  /** Per link: silence is expected until this time (the peer is building a scene). */
+  private quietUntil: number[];
   private lastPing = 0;
   /** Barriers opened so far, with the host's data. */
   private releases = new Map<string, unknown>();
@@ -113,11 +117,13 @@ export class Lockstep {
     this.controllers = names.map((n, i) => new Controller(`net${i}`, n));
     this.alive = names.map(() => true);
     this.lastSeen = links.map(() => performance.now());
+    this.quietUntil = links.map(() => 0);
     if (me === 0) {
       links.forEach((link, i) => {
         const peer = i + 1;
         link.onMessage = (m) => {
           this.lastSeen[i] = performance.now();
+          if (m.t === 'busy') this.quietUntil[i] = this.lastSeen[i] + BUSY_GRACE;
           this.hostReceive(peer, m);
           this.onActivity();
         };
@@ -126,6 +132,7 @@ export class Lockstep {
     } else {
       links[0].onMessage = (m) => {
         this.lastSeen[0] = performance.now();
+        if (m.t === 'busy') this.quietUntil[0] = this.lastSeen[0] + BUSY_GRACE;
         this.guestReceive(m);
         this.onActivity();
       };
@@ -241,12 +248,12 @@ export class Lockstep {
         this.links.forEach((l, i) => this.alive[i + 1] && l.send({ t: 'p' }));
       }
       this.lastSeen.forEach((t, i) => {
-        if (this.alive[i + 1] && now - t > TIMEOUT) {
+        if (this.alive[i + 1] && now - t > TIMEOUT && now > this.quietUntil[i]) {
           this.links[i].close();
           this.dropPeer(i + 1);
         }
       });
-    } else if (now - this.lastSeen[0] > HOST_TIMEOUT) {
+    } else if (now - this.lastSeen[0] > HOST_TIMEOUT && now > this.quietUntil[0]) {
       this.closed = true;
       this.events.onHostLost();
     }
@@ -262,6 +269,17 @@ export class Lockstep {
     if (now - this.lastPing < PING_EVERY) return;
     this.lastPing = now;
     this.links[0].send({ t: 'p' });
+  }
+
+  /**
+   * About to block the page building a scene (a board takes seconds on a slow
+   * machine): tells the others not to take the silence for a lost connection.
+   * Call it a few frames before the build: a data channel only sends once the
+   * page is free again, so a message sent right before the stall arrives after it.
+   */
+  busy(): void {
+    if (this.closed) return;
+    this.links.forEach((l, i) => (!this.isHost || this.alive[i + 1]) && l.send({ t: 'busy' }));
   }
 
   close(): void {

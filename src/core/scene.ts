@@ -1,3 +1,5 @@
+import type * as THREE from 'three';
+import { releaseScene } from '../render/release';
 import type { Game } from './game';
 
 /**
@@ -15,8 +17,15 @@ export interface Scene {
 export class SceneManager {
   private current: Scene | null = null;
   private pending: Scene | null = null;
+  /** The last screen's scene graph, freed once something else is on screen. */
+  private retired: THREE.Scene | null = null;
 
   constructor(private game: Game) {}
+
+  private retire(scene: THREE.Scene): void {
+    if (this.retired && this.retired !== scene) releaseScene(this.game.renderer.three, this.retired, { keepMaterials: true });
+    this.retired = scene;
+  }
 
   /** Switch at the start of the next frame, so a scene can request a change mid-update. */
   go(scene: Scene): void {
@@ -33,7 +42,9 @@ export class SceneManager {
   }
 
   update(dt: number): void {
+    const renderer = this.game.renderer;
     if (this.pending) {
+      if (this.current) this.retire(renderer.scene);
       this.current?.exit();
       this.game.ui.clear();
       this.current = this.pending;
@@ -41,5 +52,12 @@ export class SceneManager {
       this.current.enter(this.game);
     }
     this.current?.update(dt);
+    // The old screen stays up until the new one shows its own (a board does
+    // so only once it is built), then it is never drawn again: give its
+    // meshes, textures and shadow maps back. Shader programs stay warm.
+    if (this.retired && renderer.scene !== this.retired) {
+      releaseScene(renderer.three, this.retired, { keepMaterials: true });
+      this.retired = null;
+    }
   }
 }

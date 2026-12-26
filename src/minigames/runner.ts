@@ -30,6 +30,11 @@ export class MinigameRunner {
     return this.mg !== null || this.loading;
   }
 
+  /** Online desync check for the minigame being played, if any. */
+  digest(): number {
+    return this.playing && this.mg ? this.mg.digest() : 0;
+  }
+
   update(dt: number): void {
     this.tasks.update(dt);
     if (this.loading) return;
@@ -124,6 +129,8 @@ export class MinigameRunner {
    */
   private async raiseCurtain(def: MinigameDef, mode: MinigameMode, practice: boolean): Promise<HTMLDivElement> {
     const kind = practice ? 'Practice round' : mode === 'duel' ? 'Duel' : mode === 'battle' ? 'Battle minigame' : KIND_LABEL[def.kind];
+    // The build stalls the page next; warn the other players while messages still go out.
+    this.game.net?.busy();
     const curtain = this.game.ui.add(
       'mg-overlay mg-curtain',
       `<div class="mgc-stripes"></div>

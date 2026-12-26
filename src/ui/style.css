@@ -1545,3 +1545,8 @@ body {
 .mg-curtain.lifting .mgc-dots {
   visibility: hidden;
 }
+
+/* The board's loading cover fades out on its own once the board is ready. */
+.board-curtain.lifting {
+  transition: opacity 0.35s ease-out;
+}
