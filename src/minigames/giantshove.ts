@@ -183,7 +183,7 @@ class GiantShove extends Minigame {
     solo.character.scale.setScalar(1.7);
     solo.character.position.set(0, 0, -1.5);
     solo.character.rotation.y = 0;
-    this.bodies.set(solo, { vel: new THREE.Vector3(), mass: 3.6, r: 0.85, accel: 14, max: 4.8, dashPower: 9.5, dash: 0, cool: 0, push: new THREE.Vector3(), maxPush: 5, stun: 0, grit: 0.5 });
+    this.bodies.set(solo, { vel: new THREE.Vector3(), mass: 3, r: 0.85, accel: 14, max: 4.8, dashPower: 9.5, dash: 0, cool: 0, push: new THREE.Vector3(), maxPush: 5, stun: 0, grit: 0.5 });
     this.runners.forEach((p, i) => {
       const a = Math.PI / 2 + (i - 1) * 0.8;
       p.character.position.set(Math.cos(a) * 4.5, 0, Math.sin(a) * 4.5);
@@ -337,7 +337,12 @@ class GiantShove extends Minigame {
     const toSpot = behind.clone().sub(pos);
     const toGiant = g.clone().sub(pos).setY(0);
     const dist = toGiant.length();
-    if (toSpot.length() < 1.1 && dist < 2.8) return { dir: toGiant.normalize(), dash: true };
+    // Each runner waits its own beat before charging, so they don't hit as one.
+    p.data.wait = Math.max(0, ((p.data.wait as number | undefined) ?? 0) - 1 / 60);
+    if (toSpot.length() < 1.1 && dist < 2.8 && (p.data.wait as number) <= 0) {
+      p.data.wait = this.game.rng.next() * 0.15;
+      return { dir: toGiant.normalize(), dash: true };
+    }
     const dir = toSpot.normalize();
     // Too close and on the wrong side: skirt around the giant.
     if (dist < 2) {

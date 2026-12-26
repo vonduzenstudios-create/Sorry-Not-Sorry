@@ -304,10 +304,14 @@ class ColorDrop extends Minigame {
   /** Knock out a couple of tiles for good once the drop is over. */
   private crumble(): void {
     const n = Math.min(3, 1 + Math.floor(this.round / 2));
+    // Never crumble a tile someone is standing on: falling for no reason isn't fair.
+    const held = new Set(this.alive.map((p) => this.tileUnder(p.character.position)));
     for (let k = 0; k < n; k++) {
       const left = this.present;
       if (left.length <= MIN_TILES) return;
-      const t = left[this.game.rng.int(0, left.length - 1)];
+      const free = left.filter((t) => !held.has(t));
+      if (!free.length) return;
+      const t = free[this.game.rng.int(0, free.length - 1)];
       t.gone = true;
       t.mesh.visible = false;
       this.shards.emit(t.home, { count: 14, color: [COLORS[t.color].hex, 0xffffff, 0xc48d36], size: 0.26, speed: 3, lift: 5, life: 1, spread: 0.6 });
@@ -390,6 +394,10 @@ class ColorDrop extends Minigame {
       for (const t of this.tiles) t.mesh.position.x = t.home.x + (t.color === this.called ? 0 : shake);
     } else if (this.phase === 'drop') {
       for (const t of this.tiles) if (t.color !== this.called) t.mesh.position.y -= 18 * dt;
+    } else if (this.phase === 'rise') {
+      // The dropped tiles swing back up from below instead of blinking home.
+      const k = THREE.MathUtils.smoothstep(1 - this.phaseTime / 0.8, 0, 0.55);
+      for (const t of this.tiles) if (t.mesh.position.y < 0) t.mesh.position.y = Math.min(t.home.y, -4 * (1 - k) ** 2 + t.home.y * k);
     }
 
     for (const p of this.alive) {
@@ -425,11 +433,14 @@ class ColorDrop extends Minigame {
     }
     separate(this.alive, 0.4);
 
+    const before = this.alive;
     for (const p of this.alive) {
       const t = this.tileUnder(p.character.position);
-      if (!t || t.mesh.position.y < -0.8) this.drop(p);
+      // Rising tiles already count as floor; only a dropping one lets you fall.
+      if (!t || (this.phase === 'drop' && t.mesh.position.y < -0.8)) this.drop(p);
     }
-    if (this.alive.length <= 1 && this.players.length > 1) this.finish(this.alive);
+    // The last ones going down together share the win.
+    if (this.alive.length <= 1 && this.players.length > 1) this.finish(this.alive.length ? this.alive : before);
   }
 
   private shoveFrom(p: MinigamePlayer, fwd: THREE.Vector3): void {
@@ -479,7 +490,11 @@ class ColorDrop extends Minigame {
       this.phase = 'rise';
       this.phaseTime = 0.8;
       this.light(null);
-      for (const t of this.tiles) t.mesh.position.copy(t.home);
+      for (const t of this.tiles) {
+        const y = t.mesh.position.y;
+        t.mesh.position.copy(t.home);
+        if (y < t.home.y - 0.01) t.mesh.position.y = -4;
+      }
       this.crumble();
       this.paint();
     }

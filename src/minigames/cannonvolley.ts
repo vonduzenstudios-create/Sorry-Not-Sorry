@@ -70,7 +70,7 @@ class CannonVolley extends Minigame {
           p.character.rotation.y = team === 0 ? Math.PI : 0;
           p.data.cooldown = 0.5;
           p.data.role = i;
-          p.data.react = 0.12 + this.game.rng.next() * 0.2;
+          p.data.react = 0.18 + this.game.rng.next() * 0.3;
           p.data.whim = this.game.rng.next() * 6.28;
           const cannon = handCannon(PAINT[team]);
           cannon.rotation.x = Math.PI / 2;

@@ -184,6 +184,7 @@ function brazier(): THREE.Mesh {
  * edge in. Last one standing wins.
  */
 class FuseFrenzy extends Minigame {
+  private lastStanding: MinigamePlayer[] = [];
   readonly timeLimit = 50;
   private tiles: Tile[] = [];
   private grid = new Map<string, Tile>();
@@ -444,6 +445,8 @@ class FuseFrenzy extends Minigame {
   }
 
   play(dt: number): void {
+    // Whoever was still in at the top of the frame: if they all go down together, they share the win.
+    this.lastStanding = this.alive;
     this.clock += dt;
     if (this.clock >= this.nextShrink && this.ringR > MIN_RING) {
       this.nextShrink += SHRINK_EVERY;
@@ -549,7 +552,7 @@ class FuseFrenzy extends Minigame {
     }
     separate(this.alive.filter((p) => p.character.position.y >= 0), 0.42);
 
-    if (this.alive.length <= 1) this.finish(this.alive);
+    if (this.alive.length <= 1) this.finish(this.alive.length ? this.alive : this.lastStanding);
   }
 
   animate(dt: number): void {

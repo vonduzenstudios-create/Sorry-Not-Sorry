@@ -27,6 +27,7 @@ interface Blast {
 
 /** Firework shells rain onto a barge. Watch the red markers and survive. */
 class BombDrop extends Minigame {
+  private lastStanding: MinigamePlayer[] = [];
   readonly timeLimit = 30;
   private bombs: Bomb[] = [];
   private blasts: Blast[] = [];
@@ -100,6 +101,8 @@ class BombDrop extends Minigame {
   }
 
   play(dt: number): void {
+    // Whoever was still in at the top of the frame: if they all go down together, they share the win.
+    this.lastStanding = this.alive;
     const progress = this.t / this.timeLimit;
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
@@ -142,7 +145,7 @@ class BombDrop extends Minigame {
     separate(this.alive, 0.4);
     for (const p of this.players) if (!p.alive) fall(p, dt);
 
-    if (this.alive.length <= 1) this.finish(this.alive);
+    if (this.alive.length <= 1) this.finish(this.alive.length ? this.alive : this.lastStanding);
   }
 
   animate(dt: number): void {

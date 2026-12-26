@@ -328,6 +328,7 @@ function gatePost(): THREE.Mesh {
  * Get hugged and you're out. Waves grow faster and thicker. Last one standing wins.
  */
 class GraveyardShift extends Minigame {
+  private lastStanding: MinigamePlayer[] = [];
   readonly timeLimit = 60;
   private zombies: Zombie[] = [];
   private shots: Shot[] = [];
@@ -588,6 +589,8 @@ class GraveyardShift extends Minigame {
   }
 
   play(dt: number): void {
+    // Whoever was still in at the top of the frame: if they all go down together, they share the win.
+    this.lastStanding = this.alive;
     this.clock += dt;
     this.spawnIn -= dt;
     if (this.spawnIn <= 0) {
@@ -735,7 +738,7 @@ class GraveyardShift extends Minigame {
       if (this.alive.length === 0) this.finish(before);
     }
     for (const p of this.players) if (!p.alive) fall(p, dt);
-    if (this.alive.length <= 1 && this.players.length > 1) this.finish(this.alive);
+    if (this.alive.length <= 1 && this.players.length > 1) this.finish(this.alive.length ? this.alive : this.lastStanding);
   }
 
   animate(dt: number): void {
