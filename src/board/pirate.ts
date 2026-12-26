@@ -657,16 +657,16 @@ function theSea(s: Site): void {
 
   // The wreck lies broken between the ghost walk and the Long Bar.
   const wreck = ghostWreck();
-  for (const [half, x, z, ry, roll, pitch] of [[wreck.bow, 18.9, -10.6, 0.16, -0.3, 0.1], [wreck.stern, 17.4, -10.9, -0.1, 0.24, 0.06]] as const) {
+  for (const [half, x, z, ry, roll, pitch] of [[wreck.bow, 16.6, -10.2, 0.16, -0.3, 0.1], [wreck.stern, 15.1, -10.5, -0.1, 0.24, 0.06]] as const) {
     half.position.set(x, -0.75, z);
     half.rotation.set(roll, ry, pitch, 'YXZ');
     half.scale.setScalar(0.78);
     s.stat.add(half);
   }
-  for (let i = -5; i <= 5; i++) terrain.addFoam(18.1 + i * 0.85, -10.7, 0.35);
+  for (let i = -5; i <= 5; i++) terrain.addFoam(15.8 + i * 0.85, -10.3, 0.35);
   for (let i = 0; i < 4; i++) {
     const w = glowSprite(0x58ffb0, 1.1, 0.9);
-    const base = new THREE.Vector3(14.8 + i * 2.2, 1.8 + (i % 2) * 0.7, -10.6);
+    const base = new THREE.Vector3(12.5 + i * 2.2, 1.8 + (i % 2) * 0.7, -10.2);
     s.scene.add(w);
     anim.wisps.push({ obj: w, phase: i * 2.2, base });
   }
