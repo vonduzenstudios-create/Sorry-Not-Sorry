@@ -282,10 +282,11 @@ class PaintPanic extends Minigame {
         p.data.stun = (p.data.stun as number) - dt;
         c.rotation.y += dt * 14;
         c.pose = 'sulk';
-        roller.visible = false;
+        // Knocked loose: the roller flips up out of their hands until they recover (see animate).
+        roller.userData.down = true;
         return;
       }
-      roller.visible = true;
+      roller.userData.down = false;
       let move: THREE.Vector3;
       let dash: boolean;
       if (p.controller) {
@@ -355,7 +356,12 @@ class PaintPanic extends Minigame {
     for (const p of this.players) {
       const { rig, moveSpeed, pose } = p.character;
       const roller = p.data.roller as THREE.Group;
-      if (!roller.visible || pose === 'cheer') continue;
+      const drop = (roller.userData.drop as number | undefined) ?? 0;
+      const k = Math.min(1, dt * (roller.userData.down ? 12 : 8));
+      roller.userData.drop = drop + ((roller.userData.down ? 1 : 0) - drop) * k;
+      roller.rotation.x = -roller.userData.drop * 2.4;
+      roller.position.y = roller.userData.drop * 0.8;
+      if (roller.userData.down || pose === 'cheer') continue;
       if (pose === 'walk') roller.children[1].rotation.x += dt * (4 + moveSpeed * 12);
       // Both fists on the handle.
       rig.armR.rotation.set(-0.85, 0, -0.32);

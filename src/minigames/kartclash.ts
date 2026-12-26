@@ -54,6 +54,9 @@ class KartClash extends Minigame {
       kart.heading = Math.atan2(-kart.group.position.x, -kart.group.position.z);
       this.karts.set(p, kart);
       p.data.lamps = LAMPS;
+      // Each CPU driver gets its own rhythm, so CPU-only rounds don't replay the same way every time.
+      p.data.phase = this.game.rng.next() * Math.PI * 2;
+      p.data.throttle = 0.74 + this.game.rng.next() * 0.12;
       p.character.scale.setScalar(0.7);
     });
     this.syncRiders(0);
@@ -100,14 +103,15 @@ class KartClash extends Minigame {
     }
     const dir = target ? target.sub(pos).setY(0) : new THREE.Vector3(-pos.x, 0, -pos.z);
     if (dir.lengthSq() > 0.001) dir.normalize();
-    dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.sin(this.t * 1.7 + p.seat * 2) * 0.35);
+    const phase = p.data.phase as number;
+    dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.sin(this.t * 1.7 + phase) * 0.35);
     const flat = Math.hypot(pos.x, pos.z);
     if (flat > RADIUS - 2.5) dir.addScaledVector(new THREE.Vector3(-pos.x, 0, -pos.z).normalize(), 1.2);
     if (dir.lengthSq() > 1) dir.normalize();
     // CPUs cruise a little under full throttle so humans can outrun them.
-    dir.multiplyScalar(0.8);
+    dir.multiplyScalar(p.data.throttle as number);
     const aligned = Math.abs(wrap(Math.atan2(dir.x, dir.z) - kart.heading)) < 0.3;
-    return { dir, boost: aligned && best < 4.5 && kart.cooldown <= 0 && Math.sin(this.t * 0.9 + p.seat * 1.7) > 0 && flat < RADIUS - 3 };
+    return { dir, boost: aligned && best < 4.5 && kart.cooldown <= 0 && Math.sin(this.t * 0.9 + phase * 1.3) > 0 && flat < RADIUS - 3 };
   }
 
   private pop(p: MinigamePlayer, by: MinigamePlayer): void {
