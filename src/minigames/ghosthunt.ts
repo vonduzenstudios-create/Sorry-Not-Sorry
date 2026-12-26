@@ -768,7 +768,7 @@ beamMat,
       b.light.visible = on;
       b.cone.visible = on;
     }
-    for (const s of this.sparks) s.mesh.scale.setScalar(1 + Math.sin(this.t * 50) * 0.25);
+    for (const s of this.sparks) s.mesh.scale.setScalar((1 + Math.sin(this.t * 50) * 0.25) * Math.max(0.05, Math.min(1, s.left / 0.15)));
     for (const d of [...this.drips]) {
       d.age += dt;
       (d.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.8 - d.age * 0.3);
