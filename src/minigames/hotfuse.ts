@@ -40,6 +40,7 @@ class HotFuse extends Minigame {
   /** Where the bomb flies from on a pass, and how far along it is (1 = landed). */
   private hopFrom = new THREE.Vector3();
   private hop = 1;
+  private hopRate = 7;
 
   protected setup(): void {
     this.raft = buildRaft(this.scene, RADIUS);
@@ -61,6 +62,8 @@ class HotFuse extends Minigame {
       p.data.jitterT = 0;
     }
     this.light();
+    // The first bomb is already sitting there when the curtain lifts.
+    this.hop = 1;
     this.camera.position.set(0, 16, 13);
     this.camera.lookAt(0, 0, 0.6);
   }
@@ -73,7 +76,10 @@ class HotFuse extends Minigame {
     this.holder = rng.pick(alive);
     this.fuseLength = this.fuse = (alive.length > 2 ? 9 : 11) + rng.next() * 5;
     this.lock = 1;
-    this.hop = 1;
+    // The fresh bomb drops in from the sky rather than appearing on a head.
+    this.hopFrom.copy(this.holder.character.position).setY(BOMB_Y + 9);
+    this.hop = 0;
+    this.hopRate = 2.4;
     this.tick = 0;
     this.bomb.visible = true;
     this.game.audio.play('select');
@@ -83,6 +89,7 @@ class HotFuse extends Minigame {
     const from = this.holder!;
     this.hopFrom.copy(from.character.position).setY(BOMB_Y);
     this.hop = 0;
+    this.hopRate = 7;
     this.holder = to;
     this.lock = PASS_LOCK;
     from.character.setExpression('happy');
@@ -228,9 +235,17 @@ class HotFuse extends Minigame {
     }
     if (!this.holder) return;
     const head = this.holder.character.position.clone().setY(BOMB_Y);
-    this.hop = Math.min(1, this.hop + dt * 7);
-    this.bomb.position.lerpVectors(this.hopFrom, head, this.hop);
-    this.bomb.position.y += Math.sin(this.hop * Math.PI) * 1.2;
+    const landing = this.hop < 1;
+    this.hop = Math.min(1, this.hop + dt * this.hopRate);
+    if (this.hopRate < 5) {
+      // Dropping in: falls fast and lands with a little squash.
+      const k = this.hop * this.hop;
+      this.bomb.position.lerpVectors(this.hopFrom, head, k);
+      if (landing && this.hop === 1) this.game.audio.play('pop');
+    } else {
+      this.bomb.position.lerpVectors(this.hopFrom, head, this.hop);
+      this.bomb.position.y += Math.sin(this.hop * Math.PI) * 1.2;
+    }
     const left = this.fuse / this.fuseLength;
     // Swells and flashes red faster as it gets close.
     const pulse = Math.sin(this.t * (6 + (1 - left) * 30));

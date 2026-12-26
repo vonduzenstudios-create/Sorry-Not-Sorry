@@ -53,6 +53,8 @@ export class Hud {
     el.className = 'board-banner';
     el.textContent = text;
     this.layer.appendChild(el);
+    // Shrinks away at the end instead of blinking out.
+    window.setTimeout(() => el.classList.add('out'), Math.max(0, ms - 300));
     window.setTimeout(() => el.remove(), ms);
   }
 
@@ -69,14 +71,22 @@ export class Hud {
     });
   }
 
+  /** Brings the box up with a quick rise when it was hidden; a box already up just changes its words. */
+  private open(): void {
+    if (!this.dialog.classList.contains('hidden')) return;
+    this.dialog.classList.remove('hidden', 'enter');
+    void this.dialog.offsetWidth;
+    this.dialog.classList.add('enter');
+  }
+
   say(text: string, speaker?: string): void {
-    this.dialog.classList.remove('hidden');
+    this.open();
     this.dialog.innerHTML = (speaker ? `<div class="speaker">${speaker}</div>` : '') + `<div class="text">${text}</div>`;
   }
 
   /** Dialog with selectable options; `selected` is highlighted. */
   choices(text: string, options: string[], selected: number): void {
-    this.dialog.classList.remove('hidden');
+    this.open();
     this.dialog.innerHTML =
       `<div class="text">${text}</div><div class="options">` +
       options.map((o, i) => `<span class="${i === selected ? 'sel' : ''}">${o}</span>`).join('') +

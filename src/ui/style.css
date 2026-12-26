@@ -89,13 +89,18 @@ body {
 
 .hint {
   position: absolute;
-  bottom: 16px;
-  width: 100%;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
   text-align: center;
   font-size: 14px;
   font-weight: 700;
-  opacity: 0.75;
-  padding: 0 16px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  /* A soft backing so it reads over grass, sky or water alike. */
+  background: rgba(255, 246, 230, 0.78);
+  color: rgba(43, 36, 64, 0.85);
 }
 
 .panel {
@@ -377,6 +382,21 @@ body {
   display: none;
 }
 
+.dialog.enter {
+  animation: dialog-in 0.18s ease-out;
+}
+
+@keyframes dialog-in {
+  from {
+    transform: translate(-50%, 10px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(-50%);
+    opacity: 1;
+  }
+}
+
 .dialog .speaker {
   font-size: 14px;
   opacity: 0.7;
@@ -573,14 +593,21 @@ body {
   }
 }
 
+/* Clock and score sit over the top of the arena: they shrink on short windows so they cover less of it. */
 .mg-clock {
   position: absolute;
-  top: 12px;
+  top: clamp(6px, 1.2vh, 12px);
   left: 50%;
   transform: translateX(-50%);
-  font-size: 28px;
-  min-width: 70px;
+  font-size: clamp(18px, 3.4vh, 28px);
+  min-width: clamp(48px, 8vh, 70px);
   text-align: center;
+}
+
+.mg-clock,
+.mg-score {
+  padding: clamp(5px, 1vh, 10px) clamp(10px, 1.4vh, 14px);
+  border-width: clamp(3px, 0.4vh, 4px);
 }
 
 .mg-result {
@@ -603,12 +630,12 @@ body {
 
 .mg-score {
   position: absolute;
-  top: 84px;
+  top: clamp(52px, 7.8vh, 84px);
   left: 50%;
   transform: translateX(-50%);
-  font-size: 26px;
+  font-size: clamp(16px, 3.2vh, 26px);
   display: flex;
-  gap: 18px;
+  gap: clamp(10px, 1.7vh, 18px);
 }
 
 /* Short instructions a minigame calls out mid-play ("Your turn!"). */
@@ -894,6 +921,32 @@ body {
   animation: banner-pop 0.45s cubic-bezier(0.3, 1.6, 0.6, 1) both;
 }
 
+.board-banner.out {
+  animation: banner-out 0.3s ease-in both;
+}
+
+@keyframes banner-out {
+  from {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: translate(-50%, -50%) scale(1.25);
+    opacity: 0;
+  }
+}
+
+@keyframes stats-in {
+  from {
+    transform: translate(-50%, 40px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(-50%);
+    opacity: 1;
+  }
+}
+
 @keyframes banner-pop {
   from {
     transform: translate(-50%, -50%) scale(0.2);
@@ -991,7 +1044,14 @@ body {
   transform: translateY(-8px) scale(1.06);
 }
 
+.end-card.leaving {
+  transition: transform 0.3s ease-in, opacity 0.3s ease-in;
+  transform: translateY(30px);
+  opacity: 0;
+}
+
 .end-stats {
+  animation: stats-in 0.45s cubic-bezier(0.3, 1.4, 0.6, 1) both;
   position: absolute;
   left: 50%;
   bottom: 16px;
@@ -1054,6 +1114,23 @@ body {
 
 /* ---------- Online ---------- */
 
+.setup-about {
+  position: absolute;
+  left: 50%;
+  top: calc(28% + 112px);
+  transform: translateX(-50%);
+  width: min(460px, calc(100% - 32px));
+  padding: 10px 16px;
+  font-size: 15px;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.setup-about b {
+  display: block;
+  font-size: 17px;
+}
+
 .title-menu {
   top: auto;
   bottom: 6vh;
@@ -1064,7 +1141,7 @@ body {
 .lobby {
   position: absolute;
   left: 50%;
-  top: 50%;
+  top: 34%;
   transform: translate(-50%, -50%);
   width: min(520px, calc(100% - 32px));
   text-align: center;
@@ -1190,6 +1267,25 @@ body {
 .toast {
   top: 64px;
   background: var(--yellow);
+  animation: toast-in 0.25s ease-out;
+}
+
+.toast.out {
+  animation: toast-out 0.35s ease-in forwards;
+}
+
+@keyframes toast-in {
+  from {
+    transform: translate(-50%, -16px);
+    opacity: 0;
+  }
+}
+
+@keyframes toast-out {
+  to {
+    transform: translate(-50%, -16px);
+    opacity: 0;
+  }
 }
 
 /* ---------- Minigame roulette and loading curtain ---------- */

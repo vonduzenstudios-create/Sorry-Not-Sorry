@@ -182,7 +182,9 @@ export class CurrentsView {
         const turn = a + t * 2 + k * 9;
         p.x += Math.cos(turn) * r;
         p.y += Math.sin(turn) * r;
-        m.makeScale(size, size, size).setPosition(p);
+        // Shrink away at either end of the stream, so a bubble starting over never pops.
+        const fade = size * Math.min(1, Math.min(k, 1 - k) * 12) + 0.0005;
+        m.makeScale(fade, fade, fade).setPosition(p);
         this.bubbles.setMatrixAt(si * BUBBLES + i, m);
       });
     });

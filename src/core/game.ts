@@ -195,6 +195,7 @@ export class Game {
     el.className = 'toast panel';
     el.textContent = text;
     document.body.appendChild(el);
+    window.setTimeout(() => el.classList.add('out'), 3650);
     window.setTimeout(() => el.remove(), 4000);
   }
 }
