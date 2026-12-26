@@ -15,6 +15,12 @@ const GRAVITY = 26;
 /** Logs start this far outside the field so they can be seen coming. */
 const ENTER = 4;
 const BODY = 0.35;
+/** The gully at the end of every chute: logs climb out of it and drop into it. */
+const PIT_IN = 0.1;
+const PIT_OUT = 2.5;
+const PIT_DEPTH = 4.4;
+/** How far past the chute's end a log rolls in the gully before it's gone. */
+const SINK = 1.2;
 
 type Axis = 'x' | 'z';
 
@@ -221,15 +227,26 @@ class SpikeRoller extends Minigame {
     stage(s, { sky: [0x4f9ed0, 0xffd9a0], sun: 0xffe2b8, power: 3.1, from: [-9, 12, 7], fill: [0xc4dcff, 0x9a7a4a, 0.55], extent: 17, fog: [0xc9c08a, 30, 95] });
     // Distance from the cross-shaped yard: the deck plus the four chutes.
     const yard = (x: number, z: number) => Math.min(rectDist(x, z, HX + 0.3, HZ + ENTER + 0.6, 0.4), rectDist(x, z, HX + ENTER + 0.6, HZ + 0.3, 0.4));
+    // Gullies across the far end of each chute, deep enough to swallow a log.
+    const pit = (x: number, z: number) => {
+      let k = 0;
+      for (const [along, across, half, span] of [[Math.abs(z), Math.abs(x), HZ, HX], [Math.abs(x), Math.abs(z), HX, HZ]]) {
+        const e = along - half - ENTER;
+        k = Math.max(k, smooth(e, PIT_IN - 0.05, PIT_IN + 0.35) * (1 - smooth(e, PIT_OUT - 0.4, PIT_OUT)) * (1 - smooth(across, span + 0.5, span + 0.95)));
+      }
+      return k;
+    };
     const height = (x: number, z: number) => {
       const d = yard(x, z);
-      return -0.12 + smooth(d, 0.1, 2.4) * (0.35 + noise2(x * 0.35, z * 0.35) * 0.55) + smooth(d, 5, 34) * 7 * noise2(x * 0.06 + 3, z * 0.06);
+      const land = -0.12 + smooth(d, 0.1, 2.4) * (0.35 + noise2(x * 0.35, z * 0.35) * 0.55) + smooth(d, 5, 34) * 7 * noise2(x * 0.06 + 3, z * 0.06);
+      return THREE.MathUtils.lerp(land, -PIT_DEPTH, pit(x, z));
     };
+    const gloom = new THREE.Color(0x2e1d12);
     const dirt = new THREE.Color(0x9a6a3e);
     const lush = new THREE.Color(0x7aa83c);
     s.add(ground({
       size: [90, 74], at: [0, -12], cell: 0.42, height, color: 0x4b8636, finish: 'foliage',
-      paint: (c, x, _y, z) => void c.lerp(lush, smooth(noise2(x * 0.5, z * 0.5), 0.35, 0.8) * 0.7).lerp(dirt, 1 - smooth(yard(x, z) + noise2(x * 1.7, z * 1.7) * 0.9, 0.5, 1.3)),
+      paint: (c, x, y, z) => void c.lerp(lush, smooth(noise2(x * 0.5, z * 0.5), 0.35, 0.8) * 0.7).lerp(dirt, 1 - smooth(yard(x, z) + noise2(x * 1.7, z * 1.7) * 0.9, 0.5, 1.3)).lerp(gloom, smooth(-y, 0.3, 3)),
     }));
 
     const deck = new Model();
@@ -302,17 +319,17 @@ class SpikeRoller extends Minigame {
     s.add(copies(stump(), [[-8.2, 6.8], [11.8, -5.9], [-12.8, -4.9], [12.6, 5.9], [-9.6, 8.8], [5, -13]].map(([x, z], i) => ({ x, z, s: 0.8 + (i % 3) * 0.25, ry: i * 1.3 })), true, height));
 
     // The forest: near trees cast shadows, the far ones only fill the view.
-    const near = (x: number, z: number) => yard(x, z) > 2 && Math.hypot(x + 9.6, z + 8.6) > 4.8 && Math.hypot(x - 10, z + 8) > 3.4 && z < 5 && (z < -6.5 || Math.abs(x) > 13);
+    const near = (x: number, z: number) => yard(x, z) > 2 && pit(x, z) === 0 && Math.hypot(x + 9.6, z + 8.6) > 4.8 && Math.hypot(x - 10, z + 8) > 3.4 && z < 5 && (z < -6.5 || Math.abs(x) > 13);
     const trees = [(far: boolean) => pine(0, 0x2f7d4f, 0x79b65a, far), (far: boolean) => pine(1, 0x2a6f55, 0x5fae6a, far), (far: boolean) => leafTree(1, 0xb0612a, 0xf0b040, far)];
     trees.forEach((tree, i) => {
       s.add(copies(tree(false), spots(11 + i, [13, 12, 7][i], [18, 7], (x, z) => near(x, z), [1, 1.6], [0, -9]), true, height));
       s.add(copies(tree(true), spots(21 + i, [60, 60, 26][i], [42, 16], (x, z) => yard(x, z) > 7, [1.4, 2.6], [0, -31]), false, height));
     });
-    const free = (x: number, z: number) => yard(x, z) > 0.8 && Math.hypot(x + 9.6, z + 8.6) > 3.6 && Math.hypot(x - 10, z + 8) > 2.6;
+    const free = (x: number, z: number) => yard(x, z) > 0.8 && pit(x, z) === 0 && Math.hypot(x + 9.6, z + 8.6) > 3.6 && Math.hypot(x - 10, z + 8) > 2.6;
     s.add(copies(bush(0, 0x4f8a34, 0xb0c850), spots(31, 22, [16, 11], free, [0.8, 1.5]), true, height));
     s.add(copies(bush(1, 0x3c7c3c, 0x8fbf4c, 0xd8383f), spots(32, 14, [16, 11], free, [0.7, 1.2]), true, height));
     s.add(copies(rock(1, 0x8d8894, 0x6f9a48), spots(33, 13, [16, 11], free, [0.3, 0.8]), true, height));
-    s.add(copies(grassTuft(0x4f8f34, 0xc6d860), spots(34, 380, [17, 11], (x, z) => yard(x, z) > 0.55, [0.8, 1.7]), false, height));
+    s.add(copies(grassTuft(0x4f8f34, 0xc6d860), spots(34, 380, [17, 11], (x, z) => yard(x, z) > 0.55 && pit(x, z) === 0, [0.8, 1.7]), false, height));
     s.add(copies(flowers(0xffe9a8, 0xff8f3a), spots(35, 34, [16, 11], free, [1, 1.6]), false, height));
     s.add(copies(flowers(0xe86a8a), spots(36, 24, [16, 11], free, [1, 1.5]), false, height));
     this.motes = new Motes(5, 90, [13, 2.5, 9], [0, 0.3, -1], 0xffd890, 0.11);
@@ -354,7 +371,7 @@ class SpikeRoller extends Minigame {
     }
     const { group, roller } = this.buildLog(axis, big, gap);
     const half = axis === 'z' ? HZ : HX;
-    const pos = -dir * (half + ENTER);
+    const pos = -dir * (half + ENTER + SINK);
     const speed = (big ? 3.6 : 4.8) + this.clock * 0.07 + rng.range(0, 0.6);
     const radius = big ? 0.85 : 0.32;
     this.logs.push({ group, roller, axis, dir, pos, speed, big, radius, clear: big ? 99 : 0.6, gap });
@@ -364,8 +381,10 @@ class SpikeRoller extends Minigame {
   }
 
   private place(l: Log): void {
-    // Logs climb out of the gully at the end of a chute and drop into the far one.
-    const y = -l.radius * 2.6 * smooth(Math.abs(l.pos), (l.axis === 'z' ? HZ : HX) + ENTER - 1.1, (l.axis === 'z' ? HZ : HX) + ENTER);
+    // Logs climb out of the gully at the end of a chute and drop into the far one,
+    // all the way below its rim before they're cleared away.
+    const e = Math.max(0, Math.abs(l.pos) - (l.axis === 'z' ? HZ : HX) - ENTER + 0.6);
+    const y = -(e * 1.2 + e * e * 2.4);
     if (l.axis === 'z') l.group.position.set(0, y, l.pos);
     else l.group.position.set(l.pos, y, 0);
   }
@@ -484,7 +503,7 @@ class SpikeRoller extends Minigame {
     // Retire logs that have rolled off the far side.
     this.logs = this.logs.filter((l) => {
       const half = l.axis === 'z' ? HZ : HX;
-      if (l.pos * l.dir < half + ENTER) return true;
+      if (l.pos * l.dir < half + ENTER + SINK) return true;
       this.scene.remove(l.group);
       for (const m of l.roller.children) if (m.userData.oneOff) (m as THREE.Mesh).geometry.dispose();
       return false;

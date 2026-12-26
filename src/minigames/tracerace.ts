@@ -51,6 +51,8 @@ interface Desk {
   hit: boolean[];
   off: number;
   done: boolean;
+  /** When the player put the pen down; ties on score go to the quicker hand. */
+  doneAt: number;
   /** Pen position relative to the desk center (x, z). */
   at: THREE.Vector2;
 }
@@ -311,6 +313,8 @@ class TraceRace extends Minigame {
       p.character.rotation.y = Math.PI / 2;
       p.character.scale.setScalar(0.8);
       p.data.path = 0;
+      // CPU hands: steadier ones trace faster and wander off the line less.
+      p.data.skill = 0.6 + this.game.rng.next() * 0.32;
     });
     this.camera.position.set(0, 17, 9);
     this.camera.lookAt(0, 0, 0.4);
@@ -375,7 +379,7 @@ class TraceRace extends Minigame {
     trail.frustumCulled = false;
     trail.receiveShadow = true;
     this.scene.add(trail);
-    return { origin, pen, trail, inked: 0, last: null, hit: this.outline.map(() => false), off: 0, done: false, at: start.clone() };
+    return { origin, pen, trail, inked: 0, last: null, hit: this.outline.map(() => false), off: 0, done: false, doneAt: Infinity, at: start.clone() };
   }
 
   /** Percent traced, minus a penalty for time spent off the line. */
@@ -399,11 +403,12 @@ class TraceRace extends Minigame {
     const target = this.outline[(idx + 1) % SAMPLES];
     const dir = target.clone().sub(d.at);
     if (dir.length() < 0.15) p.data.path = (p.data.path as number) + 1;
-    const skill = 0.75 + (p.seat % 3) * 0.08;
-    const wobble = Math.sin(this.t * (3 + p.seat) + p.seat) * (1 - skill) * 1.4;
+    const skill = p.data.skill as number;
+    const wobble = (Math.sin(this.t * (3 + p.seat) + p.seat) + Math.sin(this.t * 7.3 + p.seat * 2) * 0.5) * (1 - skill) * 2.6;
     dir.normalize().rotateAround(new THREE.Vector2(), wobble);
     if ((p.data.path as number) >= SAMPLES + 1 && !d.done) {
       d.done = true;
+      d.doneAt = this.t;
       this.game.audio.play('confirm');
     }
     return dir.multiplyScalar(skill);
@@ -420,6 +425,7 @@ class TraceRace extends Minigame {
         if (move.lengthSq() > 1) move.normalize();
         if (p.controller.pressed('a') && d.inked > 10) {
           d.done = true;
+          d.doneAt = this.t;
           changed = true;
           this.game.audio.play('confirm');
         }
@@ -462,7 +468,10 @@ class TraceRace extends Minigame {
   private best(): MinigamePlayer[] {
     const scores = this.players.map((p) => this.score(this.desks.get(p)!));
     const top = Math.max(...scores);
-    return top > 0 ? this.players.filter((_, i) => scores[i] === top) : [];
+    if (top <= 0) return [];
+    const best = this.players.filter((_, i) => scores[i] === top);
+    const first = Math.min(...best.map((p) => this.desks.get(p)!.doneAt));
+    return best.filter((p) => this.desks.get(p)!.doneAt === first);
   }
 
   animate(dt: number): void {
@@ -473,7 +482,8 @@ class TraceRace extends Minigame {
   }
 
   protected standing(p: MinigamePlayer): number | number[] {
-    return this.score(this.desks.get(p)!);
+    const d = this.desks.get(p)!;
+    return [this.score(d), -d.doneAt];
   }
 
   timeout(): number[] {
@@ -486,7 +496,7 @@ export const traceRace: MinigameDef = {
   name: 'Trace Race',
   kind: 'ffa',
   duel: true,
-  rules: 'Trace the dotted shape with your pen. Cover the whole line but stay on it! Press A when you are done. Best score wins.',
+  rules: 'Trace the dotted shape with your pen. Cover the whole line but stay on it! Press A when you are done. Best score wins, and on a tie the quicker finish wins.',
   controls: 'Stick: move pen · A: done',
   create: () => new TraceRace(),
 };

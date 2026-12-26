@@ -72,6 +72,8 @@ class RocketRodeo extends Minigame {
       this.rockets.set(p, { mesh, flame, heading, vel: new THREE.Vector3(), boost: 0, cooldown: 0.5 + p.seat * 0.2 });
       p.character.scale.setScalar(0.75);
       p.data.react = 0;
+      // How long a CPU lines up a rival before it boosts in: every rider gets a fair draw.
+      p.data.patience = 9 + this.game.rng.next() * 6;
     }
     this.camera.position.set(0, 19, 16);
     this.camera.lookAt(0, 0, 0.5);
@@ -152,7 +154,7 @@ class RocketRodeo extends Minigame {
     let boost = false;
     if (aligned && dist < 5 && r.cooldown <= 0) {
       p.data.react = (p.data.react as number) + 1;
-      boost = (p.data.react as number) > 8 + p.seat * 3 && this.game.rng.next() < 0.5;
+      boost = (p.data.react as number) > (p.data.patience as number) && this.game.rng.next() < 0.5;
       if (boost) p.data.react = 0;
     }
     return { dir: to, boost };
